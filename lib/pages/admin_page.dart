@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'login_page.dart';
+import '../widgets/shared_map.dart';
 
 class AdminPage extends StatefulWidget {
   const AdminPage({super.key});
@@ -76,23 +77,27 @@ class _AdminPageState extends State<AdminPage> {
       appBar: AppBar(title: const Text('Yönetici Sayfası'), actions: [IconButton(icon: const Icon(Icons.logout), onPressed: _signOut)]),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Yeni Hesap Oluştur', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          TextField(controller: _emailController, decoration: const InputDecoration(labelText: 'Email')),
-          const SizedBox(height: 8),
-          TextField(controller: _passwordController, decoration: const InputDecoration(labelText: 'Şifre')),
-          const SizedBox(height: 8),
-          TextField(controller: _nameController, decoration: const InputDecoration(labelText: 'İsim')),
-          const SizedBox(height: 8),
-          DropdownButton<String>(value: _selectedRole, items: const [
-            DropdownMenuItem(value: 'user', child: Text('User')),
-            DropdownMenuItem(value: 'driver', child: Text('Driver')),
-            DropdownMenuItem(value: 'admin', child: Text('Admin')),
-          ], onChanged: (v) => setState(() => _selectedRole = v ?? 'user')),
-          const SizedBox(height: 16),
-          _loading ? const CircularProgressIndicator() : ElevatedButton(onPressed: _createAccount, child: const Text('Hesap Oluştur')),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SharedMap(editable: true),
+            const Text('Yeni Hesap Oluştur', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            TextField(controller: _emailController, decoration: const InputDecoration(labelText: 'Email')),
+            const SizedBox(height: 8),
+            TextField(controller: _passwordController, decoration: const InputDecoration(labelText: 'Şifre')),
+            const SizedBox(height: 8),
+            TextField(controller: _nameController, decoration: const InputDecoration(labelText: 'İsim')),
+            const SizedBox(height: 8),
+            DropdownButton<String>(value: _selectedRole, items: const [
+              DropdownMenuItem(value: 'user', child: Text('User')),
+              DropdownMenuItem(value: 'driver', child: Text('Driver')),
+              DropdownMenuItem(value: 'admin', child: Text('Admin')),
+            ], onChanged: (v) => setState(() => _selectedRole = v ?? 'user')),
+            const SizedBox(height: 16),
+            _loading ? const CircularProgressIndicator() : ElevatedButton(onPressed: _createAccount, child: const Text('Hesap Oluştur')),
+          ],
+        ),
       ),
     );
   }
