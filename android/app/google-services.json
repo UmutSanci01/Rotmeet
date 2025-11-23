@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "101289423634",
+    "project_id": "rotmeet",
+    "storage_bucket": "rotmeet.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:101289423634:android:e2bd3c74fa85279f50b9cb",
+        "android_client_info": {
+          "package_name": "com.example.rotmeet"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALc3b64nId_97mS5iSMVJl89o9xBgIGIQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
