@@ -136,6 +136,7 @@ class _LoginPageState extends State<LoginPage> {
                             labelText: 'Email',
                             border: OutlineInputBorder(),
                           ),
+                          onSubmitted: (_) => _signIn(),
                         ),
                         const SizedBox(height: 16),
                         TextField(
@@ -146,6 +147,7 @@ class _LoginPageState extends State<LoginPage> {
                             border: OutlineInputBorder(),
                           ),
                           obscureText: true,
+                          onSubmitted: (_) => _signIn(),
                         ),
                         const SizedBox(height: 24),
                         _loading
