@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'theme/app_theme.dart';
 import 'pages/login_page.dart';
 import 'pages/admin_page.dart';
 import 'pages/user_page.dart';
@@ -23,7 +24,7 @@ class RotMeetApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'RotMeet',
-      theme: ThemeData(primarySwatch: Colors.green),
+      theme: AppTheme.lightTheme,
       home: const LoginPage(),
       debugShowCheckedModeBanner: false,
     );
