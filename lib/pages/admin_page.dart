@@ -13,7 +13,6 @@ class AdminPage extends StatefulWidget {
 
 class _AdminPageState extends State<AdminPage> {
   final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
   final _nameController = TextEditingController();
   String _selectedRole = 'user';
   bool _loading = false;
@@ -22,39 +21,53 @@ class _AdminPageState extends State<AdminPage> {
 
   Future<void> _createAccount() async {
     final email = _emailController.text.trim();
-    final password = _passwordController.text;
     final name = _nameController.text.trim();
-    if (email.isEmpty || password.isEmpty || name.isEmpty) {
-      _show('Tüm alanları doldurun');
+    if (email.isEmpty || name.isEmpty) {
+      _show('Email ve İsim gerekli');
       return;
     }
 
     setState(() => _loading = true);
     try {
-      // Write a pending user request to Firestore. A trusted admin (you) should run
-      // the local `scripts/process_pending.js` script (uses Admin SDK) to create
-      // the actual Auth user and set the role safely. This avoids using Cloud Functions.
-      final doc = FirebaseFirestore.instance.collection('pending_users').doc();
-      await doc.set({
-        'email': email,
-        'password': password,
+      // Generate a temporary password for the new user (not stored in Firestore).
+      // User will need to reset password to set their own secure password.
+      final tempPassword = _generateTempPassword();
+      
+      // Create Auth user (password is handled securely by Firebase Auth).
+      final userCred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: email,
+        password: tempPassword,
+      );
+      final uid = userCred.user!.uid;
+
+      // Write only metadata to Firestore (NO password stored).
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
         'name': name,
         'role': _selectedRole,
-        'requestedBy': FirebaseAuth.instance.currentUser?.uid,
-        'requestedAt': FieldValue.serverTimestamp(),
-        'status': 'pending',
+        'email': email,
+        'createdAt': FieldValue.serverTimestamp(),
       });
 
-      _show('İstek oluşturuldu (pending_users koleksiyonuna)');
+      // Send password reset email so user can set their own password.
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+
+      _show('Kullanıcı oluşturuldu. Şifre sıfırlama e-postası gönderildi.');
       _emailController.clear();
-      _passwordController.clear();
       _nameController.clear();
       setState(() => _selectedRole = 'user');
+    } on FirebaseAuthException catch (e) {
+      _show('Auth hatası: ${e.message}');
     } catch (e) {
       _show('Hata: $e');
     } finally {
       setState(() => _loading = false);
     }
+  }
+
+  String _generateTempPassword() {
+    // Generate a temporary random password (user will reset it).
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#\$%';
+    return List.generate(16, (i) => chars[DateTime.now().microsecond % chars.length]).join();
   }
 
   Future<void> _signOut() async {
@@ -66,7 +79,6 @@ class _AdminPageState extends State<AdminPage> {
   @override
   void dispose() {
     _emailController.dispose();
-    _passwordController.dispose();
     _nameController.dispose();
     super.dispose();
   }
@@ -84,8 +96,6 @@ class _AdminPageState extends State<AdminPage> {
             const Text('Yeni Hesap Oluştur', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             TextField(controller: _emailController, decoration: const InputDecoration(labelText: 'Email')),
-            const SizedBox(height: 8),
-            TextField(controller: _passwordController, decoration: const InputDecoration(labelText: 'Şifre')),
             const SizedBox(height: 8),
             TextField(controller: _nameController, decoration: const InputDecoration(labelText: 'İsim')),
             const SizedBox(height: 8),

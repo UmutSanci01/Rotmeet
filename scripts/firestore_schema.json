@@ -1,0 +1,334 @@
+{
+  "firestore_collections": {
+    "routes": {
+      "description": "Rota meta verisi ve kontrol noktaları",
+      "document_example": {
+        "collection": "routes",
+        "document_id": "{routeId}",
+        "fields": {
+          "name": {
+            "type": "String",
+            "description": "Rota adı",
+            "example": "İstanbul - Kadıköy Sabah"
+          },
+          "createdBy": {
+            "type": "String (uid)",
+            "description": "Rota sahibinin (admin) uid'si",
+            "example": "uid_admin123"
+          },
+          "createdAt": {
+            "type": "Timestamp",
+            "description": "Rota oluşturulma zamanı",
+            "example": "2024-01-15T08:30:00Z"
+          },
+          "description": {
+            "type": "String (optional)",
+            "description": "Rota açıklaması",
+            "example": "Sabah servisi, 7 durak"
+          },
+          "stops": {
+            "type": "Array<Map>",
+            "description": "Rota durakları (kontrol noktaları). Her durak mesafe ölçümü için GeoPoint içerir.",
+            "fields_per_stop": {
+              "stopId": {
+                "type": "String",
+                "description": "Durak benzersiz id'si",
+                "example": "stop_001"
+              },
+              "name": {
+                "type": "String",
+                "description": "Durak adı",
+                "example": "Ayasofya Cami"
+              },
+              "position": {
+                "type": "GeoPoint",
+                "description": "Durak koordinatları (HAVERSINE mesafe hesaplaması için uygun)",
+                "example": {
+                  "latitude": 41.0082,
+                  "longitude": 28.9784
+                }
+              },
+              "order": {
+                "type": "Number",
+                "description": "Durak sırası",
+                "example": 0
+              },
+              "radiusMeters": {
+                "type": "Number",
+                "description": "Yaklaşma bildirim yarıçapı (metre cinsinden). Araç bu yarıçap içine girerse bildirim tetiklenir.",
+                "example": 50
+              },
+              "notifyOnApproach": {
+                "type": "Boolean",
+                "description": "Bu durakta yaklaşma bildirimi gönderilsin mi?",
+                "example": true
+              }
+            },
+            "example": [
+              {
+                "stopId": "stop_001",
+                "name": "Başlangıç Noktası",
+                "position": {
+                  "latitude": 41.0082,
+                  "longitude": 28.9784
+                },
+                "order": 0,
+                "radiusMeters": 50,
+                "notifyOnApproach": false
+              },
+              {
+                "stopId": "stop_002",
+                "name": "Ayasofya Durağı",
+                "position": {
+                  "latitude": 41.0151,
+                  "longitude": 29.0012
+                },
+                "order": 1,
+                "radiusMeters": 60,
+                "notifyOnApproach": true
+              },
+              {
+                "stopId": "stop_003",
+                "name": "Taksim Durağı",
+                "position": {
+                  "latitude": 41.0368,
+                  "longitude": 29.0270
+                },
+                "order": 2,
+                "radiusMeters": 50,
+                "notifyOnApproach": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    "live_locations": {
+      "description": "Araç / sürücü canlı konum takibi (sık güncellenen)",
+      "document_example": {
+        "collection": "live_locations",
+        "document_id": "{vehicleId}",
+        "fields": {
+          "vehicleId": {
+            "type": "String",
+            "description": "Araç benzersiz id'si",
+            "example": "veh_001"
+          },
+          "driverUid": {
+            "type": "String",
+            "description": "Sürücü kullanıcı id'si",
+            "example": "uid_driver1"
+          },
+          "routeId": {
+            "type": "String",
+            "description": "Şu anda takip edilen rota id'si",
+            "example": "route_001"
+          },
+          "position": {
+            "type": "GeoPoint",
+            "description": "Araç güncel konum (HAVERSINE mesafe hesaplaması için uygun)",
+            "example": {
+              "latitude": 41.0120,
+              "longitude": 28.9900
+            }
+          },
+          "bearing": {
+            "type": "Number (optional)",
+            "description": "Araç hareketi yönü (0-360 derece)",
+            "example": 90
+          },
+          "speed": {
+            "type": "Number (optional)",
+            "description": "Araç hızı (km/h)",
+            "example": 25.5
+          },
+          "updatedAt": {
+            "type": "Timestamp",
+            "description": "En son konum güncellemesi zamanı",
+            "example": "2024-01-15T08:45:30Z"
+          },
+          "nextStopIndex": {
+            "type": "Number",
+            "description": "Rota içinde takip edilen sonraki durak indeksi (stops dizisinde)",
+            "example": 1
+          },
+          "status": {
+            "type": "String enum",
+            "description": "Araç durumu",
+            "allowed_values": ["idle", "enroute", "arrived", "delayed"],
+            "example": "enroute"
+          },
+          "lastNotifiedStopIndex": {
+            "type": "Number (optional)",
+            "description": "Son bildirilen durak indeksi (tekrar bildirim önleme için). null ise hiç bildirim gönderilmemiş.",
+            "example": 0
+          },
+          "lastNotifiedAt": {
+            "type": "Timestamp (optional)",
+            "description": "Son bildirimin zamanı",
+            "example": "2024-01-15T08:35:00Z"
+          }
+        }
+      }
+    },
+    "proximity_events": {
+      "description": "Araç durağa yaklaştığında oluşturulan olay kayıtları",
+      "document_example": {
+        "collection": "proximity_events",
+        "document_id": "{autoId}",
+        "fields": {
+          "eventType": {
+            "type": "String enum",
+            "description": "Olay türü",
+            "allowed_values": ["approaching", "arrived", "left"],
+            "example": "approaching"
+          },
+          "routeId": {
+            "type": "String",
+            "description": "İlgili rota id'si",
+            "example": "route_001"
+          },
+          "vehicleId": {
+            "type": "String",
+            "description": "İlgili araç id'si",
+            "example": "veh_001"
+          },
+          "stopId": {
+            "type": "String",
+            "description": "İlgili durak id'si",
+            "example": "stop_002"
+          },
+          "stopIndex": {
+            "type": "Number",
+            "description": "Durak indeksi (rota içindeki sırası)",
+            "example": 1
+          },
+          "vehiclePosition": {
+            "type": "GeoPoint",
+            "description": "Olay tetiklendiğindeki araç konumu",
+            "example": {
+              "latitude": 41.0151,
+              "longitude": 29.0010
+            }
+          },
+          "distanceMeters": {
+            "type": "Number",
+            "description": "Duraktan araçlara uzaklık (metre). HAVERSINE ile hesaplanır.",
+            "example": 45.3
+          },
+          "createdAt": {
+            "type": "Timestamp",
+            "description": "Olay oluşturulma zamanı",
+            "example": "2024-01-15T08:45:30Z"
+          },
+          "notifiedTo": {
+            "type": "Array<String>",
+            "description": "Olay bildiriminin gönderildiği kullanıcı uid'leri",
+            "example": ["uid_passenger1", "uid_passenger2"]
+          }
+        }
+      }
+    },
+    "users": {
+      "description": "Kullanıcı profil bilgileri (mevcut yapı)",
+      "document_example": {
+        "collection": "users",
+        "document_id": "{uid}",
+        "fields": {
+          "name": {
+            "type": "String",
+            "description": "Kullanıcı adı",
+            "example": "Ahmet Yılmaz"
+          },
+          "role": {
+            "type": "String enum",
+            "description": "Kullanıcı rolü",
+            "allowed_values": ["user", "driver", "admin"],
+            "example": "driver"
+          },
+          "email": {
+            "type": "String",
+            "description": "Kullanıcı e-postası",
+            "example": "ahmet@example.com"
+          },
+          "createdAt": {
+            "type": "Timestamp",
+            "description": "Hesap oluşturulma zamanı",
+            "example": "2024-01-10T10:00:00Z"
+          }
+        }
+      }
+    }
+  },
+  "notes_and_best_practices": {
+    "distance_calculation": {
+      "title": "İki Konum Arasında Mesafe Hesaplaması (HAVERSINE)",
+      "description": "GeoPoint'ler arasında mesafe hesaplamak için Haversine formülü kullanılır. Firestore doğrudan radius sorgusu desteklemediğinden, mesafe hesaplaması istemci tarafında (Flutter app) veya arka tarafta yapılır.",
+      "flutter_example": {
+        "library": "geolocator package veya custom Haversine",
+        "pseudo_code": "double distanceMeters = Geolocator.distanceBetween(lat1, lng1, lat2, lng2);"
+      },
+      "note": "Ücretsiz tier için: istemci tarafında hesaplama yapın, Firestore'da mesafe alanı saklamayın (yazım maliyeti artmaz)."
+    },
+    "proximity_logic": {
+      "title": "Yaklaşma Bildirimi Mantığı",
+      "flow": [
+        "1. Sürücü uygulaması periyodik olarak (her 5-10 saniye) live_locations/{vehicleId} dokümanını güncel konum ile günceller.",
+        "2. Sürücü uygulaması veya arka servis, rota stops listesindeki nextStopIndex durakını kontrol eder.",
+        "3. Haversine formülü ile araç konumu ve durak position (GeoPoint) arasındaki mesafeyi hesaplar.",
+        "4. Eğer mesafe <= stop.radiusMeters ise: proximity_events koleksiyonuna 'approaching' event yazılır.",
+        "5. live_locations/{vehicleId}.lastNotifiedStopIndex = stopIndex güncellenir (tekrar bildirim önleme).",
+        "6. Yolcu uygulamaları proximity_events'i dinleyip bildirim gösterir veya arka Firebase Cloud Messaging tetikler."
+      ]
+    },
+    "firestore_write_optimization": {
+      "title": "Ücretsiz Tier Yazım Maliyeti Optimizasyonu",
+      "tips": [
+        "• live_locations güncelleme sıklığını sınırlayın (her 5-10 saniye yerine 30 saniyede bir, veya GPS değişim eşiği kullanın).",
+        "• Gereksiz alanları saklamayın (mesafeyi önceden hesaplayıp saklamayın, her yazım sırasında hesaplayın).",
+        "• Batch yazımlar yapın (bir seferde birden fazla document güncellemesi).",
+        "• Tekrar bildirim önleme için lastNotifiedStopIndex kullanın (aynı durak için çoklu yazımları engelle)."
+      ]
+    },
+    "security_rules_recommendation": {
+      "title": "Firestore Güvenlik Kuralları (basit örnek)",
+      "rules": {
+        "routes": "read: herkes; write: yalnızca admin role sahip olanlar",
+        "live_locations": "read: herkes (takiç yolcular); write: yalnızca ilgili driver veya admin",
+        "proximity_events": "read: yalnızca notifiedTo dizisinde olan kullanıcılar veya admin; write: yalnızca admin veya server"
+      }
+    },
+    "indexing": {
+      "title": "Önerilen Firestore İndeksleri",
+      "indexes": [
+        "live_locations: (routeId, updatedAt desc) — o rotaya ait en güncel konumları getirmek için",
+        "proximity_events: (createdAt desc, notifiedTo) — olay geçmişi ve kullanıcıya göre filtreleme",
+        "routes: (createdBy) — admin'in kendi rotalarını listelemesi için"
+      ]
+    }
+  },
+  "dart_firestore_write_example": {
+    "title": "Dart/Flutter'da Rota Kaydetme Örneği",
+    "code_snippet": {
+      "description": "admin_page.dart'da harita noktalarını kaydetirken kullanılacak kod",
+      "language": "dart",
+      "snippet": "Future<void> _saveRouteToFirestore(List<LatLng> points) async {\n  try {\n    final routeRef = FirebaseFirestore.instance.collection('routes').doc();\n    \n    // LatLng noktalarını stops formatına dönüştür\n    final stops = points.asMap().entries.map((entry) {\n      return {\n        'stopId': 'stop_${entry.key}',\n        'name': 'Durak ${entry.key + 1}',\n        'position': GeoPoint(entry.value.latitude, entry.value.longitude),\n        'order': entry.key,\n        'radiusMeters': 50,\n        'notifyOnApproach': entry.key > 0 // ilk nokta hariç\n      };\n    }).toList();\n    \n    await routeRef.set({\n      'name': 'Rota ${DateTime.now()}',\n      'createdBy': FirebaseAuth.instance.currentUser?.uid,\n      'createdAt': FieldValue.serverTimestamp(),\n      'description': 'Harita üzerinden oluşturulan rota',\n      'stops': stops\n    });\n    \n    _show('Rota kaydedildi: ${stops.length} durak');\n  } catch (e) {\n    _show('Hata: $e');\n  }\n}"
+    }
+  },
+  "dart_distance_calculation_example": {
+    "title": "Dart'da HAVERSINE Mesafe Hesaplaması",
+    "code_snippet": {
+      "description": "İki GeoPoint arasında mesafe hesaplamak için",
+      "language": "dart",
+      "snippet": "import 'dart:math';\n\ndouble haversineDistance(double lat1, double lng1, double lat2, double lng2) {\n  const earthRadiusMeters = 6371000.0; // Dünya yarıçapı (metre)\n  \n  final dLat = _toRadians(lat2 - lat1);\n  final dLng = _toRadians(lng2 - lng1);\n  \n  final a = sin(dLat / 2) * sin(dLat / 2) +\n      cos(_toRadians(lat1)) * cos(_toRadians(lat2)) *\n      sin(dLng / 2) * sin(dLng / 2);\n  \n  final c = 2 * asin(sqrt(a));\n  return earthRadiusMeters * c;\n}\n\ndouble _toRadians(double degrees) => degrees * pi / 180;"
+    }
+  },
+  "live_location_update_example": {
+    "title": "Dart'da Canlı Konum Güncelleme (Background)",
+    "code_snippet": {
+      "description": "Sürücü uygulamasında periyodik konum güncellemesi",
+      "language": "dart",
+      "snippet": "// driver_page.dart veya service'te\nimport 'package:geolocator/geolocator.dart';\n\nTimer? _locationUpdateTimer;\n\nvoid _startLocationTracking(String vehicleId, String routeId) {\n  _locationUpdateTimer = Timer.periodic(Duration(seconds: 10), (_) async {\n    try {\n      final position = await Geolocator.getCurrentPosition();\n      \n      await FirebaseFirestore.instance.collection('live_locations').doc(vehicleId).set({\n        'vehicleId': vehicleId,\n        'driverUid': FirebaseAuth.instance.currentUser?.uid,\n        'routeId': routeId,\n        'position': GeoPoint(position.latitude, position.longitude),\n        'speed': position.speed,\n        'bearing': position.heading,\n        'updatedAt': FieldValue.serverTimestamp(),\n        'status': 'enroute'\n      }, SetOptions(merge: true)); // merge: true = var olan alanları güncelle\n    } catch (e) {\n      print('Konum güncelleme hatası: $e');\n    }\n  });\n}\n\nvoid _stopLocationTracking() {\n  _locationUpdateTimer?.cancel();\n}"
+    }
+  }
+}
