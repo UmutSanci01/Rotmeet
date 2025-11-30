@@ -14,6 +14,7 @@ class AdminPage extends StatefulWidget {
 class _AdminPageState extends State<AdminPage> {
   final _emailController = TextEditingController();
   final _nameController = TextEditingController();
+  final _passwordController = TextEditingController();
   String _selectedRole = 'user';
   bool _loading = false;
 
@@ -22,21 +23,22 @@ class _AdminPageState extends State<AdminPage> {
   Future<void> _createAccount() async {
     final email = _emailController.text.trim();
     final name = _nameController.text.trim();
-    if (email.isEmpty || name.isEmpty) {
-      _show('Email ve İsim gerekli');
+    final password = _passwordController.text;
+    if (email.isEmpty || name.isEmpty || password.isEmpty) {
+      _show('Email, İsim ve Şifre gerekli');
+      return;
+    }
+    if (password.length < 6) {
+      _show('Şifre en az 6 karakter olmalı');
       return;
     }
 
     setState(() => _loading = true);
     try {
-      // Generate a temporary password for the new user (not stored in Firestore).
-      // User will need to reset password to set their own secure password.
-      final tempPassword = _generateTempPassword();
-      
-      // Create Auth user (password is handled securely by Firebase Auth).
+      // Create Auth user with admin-provided password (handled securely by Firebase Auth).
       final userCred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
         email: email,
-        password: tempPassword,
+        password: password,
       );
       final uid = userCred.user!.uid;
 
@@ -48,12 +50,13 @@ class _AdminPageState extends State<AdminPage> {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // Send password reset email so user can set their own password.
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      // TODO: Password reset email can be sent here if needed in future.
+      // await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
 
-      _show('Kullanıcı oluşturuldu. Şifre sıfırlama e-postası gönderildi.');
+      _show('Kullanıcı oluşturuldu: $email');
       _emailController.clear();
       _nameController.clear();
+      _passwordController.clear();
       setState(() => _selectedRole = 'user');
     } on FirebaseAuthException catch (e) {
       _show('Auth hatası: ${e.message}');
@@ -62,12 +65,6 @@ class _AdminPageState extends State<AdminPage> {
     } finally {
       setState(() => _loading = false);
     }
-  }
-
-  String _generateTempPassword() {
-    // Generate a temporary random password (user will reset it).
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#\$%';
-    return List.generate(16, (i) => chars[DateTime.now().microsecond % chars.length]).join();
   }
 
   Future<void> _signOut() async {
@@ -80,6 +77,7 @@ class _AdminPageState extends State<AdminPage> {
   void dispose() {
     _emailController.dispose();
     _nameController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
@@ -98,6 +96,8 @@ class _AdminPageState extends State<AdminPage> {
             TextField(controller: _emailController, decoration: const InputDecoration(labelText: 'Email')),
             const SizedBox(height: 8),
             TextField(controller: _nameController, decoration: const InputDecoration(labelText: 'İsim')),
+            const SizedBox(height: 8),
+            TextField(controller: _passwordController, decoration: const InputDecoration(labelText: 'Şifre'), obscureText: true),
             const SizedBox(height: 8),
             DropdownButton<String>(value: _selectedRole, items: const [
               DropdownMenuItem(value: 'user', child: Text('User')),
