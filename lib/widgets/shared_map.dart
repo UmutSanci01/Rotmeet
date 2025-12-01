@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+// optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
+// import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
 /// Ortak harita bileşeni. flutter_map + OpenStreetMap kullanıyor.
 /// Editable: true -> harita etkileşimli (sürükleme, zoom)
@@ -8,18 +12,20 @@ import 'package:latlong2/latlong.dart';
 class SharedMap extends StatefulWidget {
   final bool editable;
   final List<LatLng>? initialPoints;
+  final List<LatLng>? initialPolylinePoints;
   final void Function(List<LatLng> points)? onRouteSaved;
   final LatLng? initialCenter;
   final double initialZoom;
 
   const SharedMap({
-    Key? key,
+    super.key,
     this.editable = false,
     this.initialPoints,
+    this.initialPolylinePoints,
     this.onRouteSaved,
     this.initialCenter,
     this.initialZoom = 13.0,
-  }) : super(key: key);
+  });
 
   @override
   State<SharedMap> createState() => _SharedMapState();
@@ -28,12 +34,30 @@ class SharedMap extends StatefulWidget {
 class _SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
+  List<LatLng> _polylinePoints = [];
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
     _points = widget.initialPoints ?? [];
+    _polylinePoints = widget.initialPolylinePoints ?? [];
+  }
+
+  @override
+  void didUpdateWidget(covariant SharedMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // If parent provided new points (e.g. loaded from Firestore), update internal state
+    if (widget.initialPoints != oldWidget.initialPoints) {
+      setState(() {
+        _points = widget.initialPoints ?? [];
+      });
+    }
+    if (widget.initialPolylinePoints != oldWidget.initialPolylinePoints) {
+      setState(() {
+        _polylinePoints = widget.initialPolylinePoints ?? [];
+      });
+    }
   }
 
   @override
@@ -42,10 +66,35 @@ class _SharedMapState extends State<SharedMap> {
     super.dispose();
   }
 
-  void _addPoint(LatLng point) {
+  Future<void> _tryAddPoint(LatLng point) async {
+    // Validate that the tapped location is likely on land using Nominatim reverse geocoding.
+    final onLand = await _isOnLand(point);
+    if (!onLand) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Seçilen nokta kara değil — lütfen başka bir nokta seçin.')));
+      return;
+    }
+
     setState(() {
       _points.add(point);
     });
+  }
+
+  Future<bool> _isOnLand(LatLng point) async {
+    try {
+      final url = Uri.parse('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.latitude}&lon=${point.longitude}');
+      final resp = await http.get(url, headers: {'User-Agent': 'RotmeetApp/1.0 (+https://example.com)'}).timeout(const Duration(seconds: 5));
+      if (resp.statusCode != 200) return false;
+      final jsonBody = json.decode(resp.body) as Map<String, dynamic>;
+      // If Nominatim returns an address or a display_name, consider it land.
+      if (jsonBody.containsKey('error')) return false;
+      if (jsonBody.containsKey('address') || (jsonBody['display_name'] != null && (jsonBody['display_name'] as String).isNotEmpty)) {
+        return true;
+      }
+      return false;
+    } catch (e) {
+      // In case of network errors, be conservative and allow point (to avoid blocking offline flows).
+      return true;
+    }
   }
 
   void _clearPoints() {
@@ -76,10 +125,10 @@ class _SharedMapState extends State<SharedMap> {
           ),
           child: FlutterMap(
             mapController: _mapController,
-            options: MapOptions(
+              options: MapOptions(
               initialCenter: center,
               initialZoom: widget.initialZoom,
-              onTap: widget.editable ? (_, latlng) => _addPoint(latlng) : null,
+              onTap: widget.editable ? (_, latlng) => _tryAddPoint(latlng) : null,
               interactionOptions: InteractionOptions(
                 flags: ~InteractiveFlag.doubleTapZoom,
               ),
@@ -94,38 +143,42 @@ class _SharedMapState extends State<SharedMap> {
                   for (int i = 0; i < _points.length; i++)
                     Marker(
                       point: _points[i],
-                      width: 40,
-                      height: 40,
+                      width: 50,
+                      height: 50,
                       child: GestureDetector(
                         onLongPress: widget.editable
                             ? () {
                                 setState(() => _points.removeAt(i));
                               }
                             : null,
-                        child: Column(
+                        child: Stack(
+                          alignment: Alignment.center,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.blue,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${i + 1}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            const Icon(
+                            Icon(
                               Icons.location_on,
                               color: Colors.red,
-                              size: 24,
+                              size: 32,
+                            ),
+                            Positioned(
+                              top: 0,
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: Colors.blue,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -133,6 +186,10 @@ class _SharedMapState extends State<SharedMap> {
                     ),
                 ],
               ),
+              if (_polylinePoints.isNotEmpty)
+                PolylineLayer(
+                  polylines: [Polyline(points: _polylinePoints, color: Colors.blue, strokeWidth: 4.0)],
+                ),
             ],
           ),
         ),

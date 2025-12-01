@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
 import 'login_page.dart';
 import '../widgets/shared_map.dart';
 
@@ -20,6 +22,7 @@ class _AdminPageState extends State<AdminPage> {
   String _selectedRole = 'user';
   bool _loading = false;
   List<LatLng> _routePoints = [];
+  List<LatLng> _routePolyline = [];
 
   void _show(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
@@ -102,6 +105,14 @@ class _AdminPageState extends State<AdminPage> {
         });
       }
 
+      // Try to fetch OSRM polyline for nicer route geometry. If it fails, continue without it.
+      List<LatLng> polylinePoints = [];
+      try {
+        polylinePoints = await _fetchRouteFromOSRM(points);
+      } catch (e) {
+        // ignore, we'll save without polyline
+      }
+
       // Create route document in Firestore
       await FirebaseFirestore.instance.collection('routes').add({
         'name': routeName,
@@ -109,11 +120,16 @@ class _AdminPageState extends State<AdminPage> {
         'createdBy': user.uid,
         'createdAt': FieldValue.serverTimestamp(),
         'stops': stops,
+        'polyline': polylinePoints
+            .map((p) => {'latitude': p.latitude, 'longitude': p.longitude}).toList(),
       });
 
       _show('Rota kaydedildi: $routeName (${points.length} durak)');
       _routeNameController.clear();
-      setState(() => _routePoints = []);
+      setState(() {
+        _routePoints = [];
+        _routePolyline = polylinePoints;
+      });
     } catch (e) {
       _show('Rota kaydedilemedi: $e');
     } finally {
@@ -133,6 +149,28 @@ class _AdminPageState extends State<AdminPage> {
       _show('Rota silindi');
     } catch (e) {
       _show('Silme hatası: $e');
+    }
+  }
+
+  /// Call public OSRM service to compute a driving route polyline for given stop points.
+  /// Returns a list of LatLng points representing the route geometry (or empty if failed).
+  Future<List<LatLng>> _fetchRouteFromOSRM(List<LatLng> stops) async {
+    if (stops.length < 2) return [];
+    // OSRM expects lon,lat pairs separated by ';'
+    final coords = stops.map((p) => '${p.longitude},${p.latitude}').join(';');
+    final url = Uri.parse('https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
+    try {
+      final resp = await http.get(url).timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return [];
+      final body = json.decode(resp.body) as Map<String, dynamic>;
+      if (body['code'] != 'Ok' || body['routes'] == null) return [];
+      final geometry = (body['routes'] as List).first['geometry'] as Map<String, dynamic>?;
+      if (geometry == null) return [];
+      final coordsList = (geometry['coordinates'] as List).cast<List<dynamic>>();
+      final poly = coordsList.map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList();
+      return poly;
+    } catch (e) {
+      return [];
     }
   }
 
@@ -199,6 +237,8 @@ class _AdminPageState extends State<AdminPage> {
             const SizedBox(height: 8),
             SharedMap(
               editable: true,
+              initialPoints: _routePoints,
+              initialPolylinePoints: _routePolyline,
               onRouteSaved: (points) {
                 setState(() => _routePoints = points);
                 _saveRoute(points);
@@ -281,6 +321,27 @@ class _AdminPageState extends State<AdminPage> {
                                   icon: const Icon(Icons.delete),
                                   label: const Text('Sil'),
                                   style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton.icon(
+                                  onPressed: () {
+                                    // Preview route: if polyline exists use it, otherwise use stop positions
+                                    final stops = (data['stops'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [];
+                                    final polyRaw = (data['polyline'] as List<dynamic>?)?.cast<Map<String, dynamic>>();
+                                    final poly = polyRaw != null
+                                        ? polyRaw.map((p) => LatLng((p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble())).toList()
+                                        : <LatLng>[];
+                                    final stopsPoints = stops.map((stop) {
+                                      final position = stop['position'] as GeoPoint;
+                                      return LatLng(position.latitude, position.longitude);
+                                    }).toList();
+                                    setState(() {
+                                      _routePoints = stopsPoints;
+                                      _routePolyline = poly;
+                                    });
+                                  },
+                                  icon: const Icon(Icons.remove_red_eye),
+                                  label: const Text('Göster'),
                                 ),
                               ],
                             ),
