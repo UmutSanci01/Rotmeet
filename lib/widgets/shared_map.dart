@@ -52,12 +52,56 @@ class _SharedMapState extends State<SharedMap> {
       setState(() {
         _points = widget.initialPoints ?? [];
       });
+      // Auto-fit map bounds to all points if points were loaded
+      if (_points.isNotEmpty) {
+        _fitBounds();
+      }
     }
     if (widget.initialPolylinePoints != oldWidget.initialPolylinePoints) {
       setState(() {
         _polylinePoints = widget.initialPolylinePoints ?? [];
       });
     }
+  }
+
+  void _fitBounds() {
+    if (_points.isEmpty) return;
+    
+    // Compute bounding box from all points
+    double minLat = _points.first.latitude;
+    double maxLat = _points.first.latitude;
+    double minLng = _points.first.longitude;
+    double maxLng = _points.first.longitude;
+
+    for (final point in _points) {
+      minLat = minLat > point.latitude ? point.latitude : minLat;
+      maxLat = maxLat < point.latitude ? point.latitude : maxLat;
+      minLng = minLng > point.longitude ? point.longitude : minLng;
+      maxLng = maxLng < point.longitude ? point.longitude : maxLng;
+    }
+
+    // Center and compute zoom to fit bounds with padding
+    final center = LatLng((minLat + maxLat) / 2, (minLng + maxLng) / 2);
+    final distance = const Distance().distance(
+      LatLng(minLat, minLng),
+      LatLng(maxLat, maxLng),
+    );
+
+    // Compute zoom level based on distance (rough estimate)
+    final zoom = _computeZoomForDistance(distance);
+
+    // Use mapController to animate to the new center and zoom
+    _mapController.move(center, zoom);
+  }
+
+  double _computeZoomForDistance(double distanceMeters) {
+    // Rough formula: 360 / (2^(zoom+8)) * metersPerPixel ≈ distanceMeters
+    // For a typical screen width ~400px, this gives us a reasonable zoom
+    if (distanceMeters < 500) return 15.0;
+    if (distanceMeters < 2000) return 13.0;
+    if (distanceMeters < 10000) return 11.0;
+    if (distanceMeters < 50000) return 9.0;
+    return 7.0;
   }
 
   @override
