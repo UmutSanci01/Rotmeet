@@ -3,6 +3,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+// optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
+// import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
 /// Ortak harita bileşeni. flutter_map + OpenStreetMap kullanıyor.
 /// Editable: true -> harita etkileşimli (sürükleme, zoom)
@@ -17,7 +21,7 @@ class SharedMap extends StatefulWidget {
   final double initialZoom;
 
   const SharedMap({
-    Key? key,
+    super.key,
     this.editable = false,
     this.initialPoints,
     this.onRouteSaved,
