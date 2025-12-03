@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 // optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
@@ -12,20 +14,22 @@ import 'dart:convert';
 class SharedMap extends StatefulWidget {
   final bool editable;
   final List<LatLng>? initialPoints;
-  final List<LatLng>? initialPolylinePoints;
   final void Function(List<LatLng> points)? onRouteSaved;
   final LatLng? initialCenter;
+  final LatLng? livePosition;
+  final List<LatLng>? livePositions;
   final double initialZoom;
 
   const SharedMap({
     super.key,
     this.editable = false,
     this.initialPoints,
-    this.initialPolylinePoints,
     this.onRouteSaved,
     this.initialCenter,
+    this.livePosition,
+    this.livePositions,
     this.initialZoom = 13.0,
-  });
+  }) : super(key: key);
 
   @override
   State<SharedMap> createState() => _SharedMapState();
@@ -34,74 +38,51 @@ class SharedMap extends StatefulWidget {
 class _SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
-  List<LatLng> _polylinePoints = [];
+  List<LatLng> _routePoints = []; // points interpolated along roads (OSRM)
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
     _points = widget.initialPoints ?? [];
-    _polylinePoints = widget.initialPolylinePoints ?? [];
+    // attempt to build a road route for initial points
+    if (_points.length > 1) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _fetchRouteAlongRoads(_points),
+      );
+    }
   }
 
   @override
   void didUpdateWidget(covariant SharedMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // If parent provided new points (e.g. loaded from Firestore), update internal state
-    if (widget.initialPoints != oldWidget.initialPoints) {
+    // If parent passes new points, update internal points list so markers refresh
+    final newPoints = widget.initialPoints ?? [];
+    if (newPoints != oldWidget.initialPoints) {
       setState(() {
-        _points = widget.initialPoints ?? [];
+        _points = newPoints;
       });
-      // Auto-fit map bounds to all points if points were loaded
+      // when points change, try to fetch a road-following route
+      if (_points.length > 1) {
+        _fetchRouteAlongRoads(_points);
+      } else {
+        setState(() {
+          _routePoints = [];
+        });
+      }
       if (_points.isNotEmpty) {
-        _fitBounds();
+        try {
+          _mapController.move(_points.first, widget.initialZoom);
+        } catch (_) {}
       }
     }
-    if (widget.initialPolylinePoints != oldWidget.initialPolylinePoints) {
-      setState(() {
-        _polylinePoints = widget.initialPolylinePoints ?? [];
-      });
+    // If initial center changed, move map
+    if (widget.initialCenter != null &&
+        widget.initialCenter != oldWidget.initialCenter) {
+      try {
+        _mapController.move(widget.initialCenter!, widget.initialZoom);
+      } catch (_) {}
     }
-  }
-
-  void _fitBounds() {
-    if (_points.isEmpty) return;
-    
-    // Compute bounding box from all points
-    double minLat = _points.first.latitude;
-    double maxLat = _points.first.latitude;
-    double minLng = _points.first.longitude;
-    double maxLng = _points.first.longitude;
-
-    for (final point in _points) {
-      minLat = minLat > point.latitude ? point.latitude : minLat;
-      maxLat = maxLat < point.latitude ? point.latitude : maxLat;
-      minLng = minLng > point.longitude ? point.longitude : minLng;
-      maxLng = maxLng < point.longitude ? point.longitude : maxLng;
-    }
-
-    // Center and compute zoom to fit bounds with padding
-    final center = LatLng((minLat + maxLat) / 2, (minLng + maxLng) / 2);
-    final distance = const Distance().distance(
-      LatLng(minLat, minLng),
-      LatLng(maxLat, maxLng),
-    );
-
-    // Compute zoom level based on distance (rough estimate)
-    final zoom = _computeZoomForDistance(distance);
-
-    // Use mapController to animate to the new center and zoom
-    _mapController.move(center, zoom);
-  }
-
-  double _computeZoomForDistance(double distanceMeters) {
-    // Rough formula: 360 / (2^(zoom+8)) * metersPerPixel ≈ distanceMeters
-    // For a typical screen width ~400px, this gives us a reasonable zoom
-    if (distanceMeters < 500) return 15.0;
-    if (distanceMeters < 2000) return 13.0;
-    if (distanceMeters < 10000) return 11.0;
-    if (distanceMeters < 50000) return 9.0;
-    return 7.0;
   }
 
   @override
@@ -110,67 +91,10 @@ class _SharedMapState extends State<SharedMap> {
     super.dispose();
   }
 
-  Future<void> _tryAddPoint(LatLng point) async {
-    // Check if point is on land using Nominatim reverse geocoding
-    final onLand = await _isOnLand(point);
-    if (!onLand) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Seçilen nokta kara değil — lütfen başka bir nokta seçin.')));
-      return;
-    }
-
-    // Point passed validation, add it to the route
+  void _addPoint(LatLng point) {
     setState(() {
       _points.add(point);
     });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Nokta eklendi (${_points.length} toplam)')),
-    );
-  }
-
-  Future<bool> _isOnLand(LatLng point) async {
-    try {
-      final url = Uri.parse('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.latitude}&lon=${point.longitude}&zoom=18');
-      final resp = await http.get(
-        url, 
-        headers: {'User-Agent': 'RotmeetApp/1.0 (+https://example.com)'}
-      ).timeout(const Duration(seconds: 5));
-      
-      if (resp.statusCode != 200) return false;
-      
-      final jsonBody = json.decode(resp.body) as Map<String, dynamic>;
-      
-      // Check for error responses
-      if (jsonBody.containsKey('error')) return false;
-      
-      // Get address classification (e.g., "water", "forest", "building", "road", etc.)
-      final addressClass = jsonBody['address_type'] as String?;
-      final displayName = jsonBody['display_name'] as String?;
-      
-      // Reject water bodies, natural features, parks (unless they have a specific address)
-      if (addressClass != null) {
-        final landExcludeList = ['water', 'waterway', 'bay', 'sea', 'lake', 'river', 'ocean', 'wetland', 'glacier'];
-        if (landExcludeList.contains(addressClass.toLowerCase())) {
-          return false;
-        }
-      }
-      
-      // If display_name exists and doesn't just say "water" or similar, consider it land
-      if (displayName != null && displayName.isNotEmpty && !displayName.toLowerCase().contains('water')) {
-        return true;
-      }
-      
-      // If address exists (building, street, city, etc.), it's land
-      final address = jsonBody['address'] as Map<String, dynamic>?;
-      if (address != null && address.isNotEmpty) {
-        return true;
-      }
-      
-      return false;
-    } catch (e) {
-      // On timeout or network error, allow point (don't block admin workflows)
-      return true;
-    }
   }
 
   void _clearPoints() {
@@ -186,25 +110,63 @@ class _SharedMapState extends State<SharedMap> {
     );
   }
 
+  Future<void> _fetchRouteAlongRoads(List<LatLng> points) async {
+    try {
+      // OSRM expects lon,lat pairs
+      final coords = points
+          .map((p) => '${p.longitude},${p.latitude}')
+          .join(';');
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson',
+      );
+      final res = await http.get(url).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final body = json.decode(res.body) as Map<String, dynamic>;
+        if (body.containsKey('routes') && (body['routes'] as List).isNotEmpty) {
+          final geo = body['routes'][0]['geometry'];
+          if (geo != null && geo is Map && geo['coordinates'] is List) {
+            final coordsList = geo['coordinates'] as List;
+            final List<LatLng> roadPoints = coordsList.map<LatLng>((c) {
+              // OSRM geojson coords are [lon, lat]
+              final lon = (c[0] as num).toDouble();
+              final lat = (c[1] as num).toDouble();
+              return LatLng(lat, lon);
+            }).toList();
+            setState(() {
+              _routePoints = roadPoints;
+            });
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      // ignore and fallthrough to clearing route
+    }
+    // if anything fails, clear routePoints so UI falls back to direct lines
+    if (mounted) setState(() => _routePoints = []);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final center = widget.initialCenter ?? const LatLng(41.0082, 28.9784); // İstanbul default
+    final center =
+        widget.initialCenter ??
+        const LatLng(41.0082, 28.9784); // İstanbul default
 
     return Column(
       children: [
         Container(
-          height: 300,
-          margin: const EdgeInsets.symmetric(vertical: 16),
+          height: 180,
+          margin: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Colors.grey[400]!, width: 2),
           ),
           child: FlutterMap(
             mapController: _mapController,
-              options: MapOptions(
+            options: MapOptions(
               initialCenter: center,
               initialZoom: widget.initialZoom,
-              onTap: widget.editable ? (_, latlng) => _tryAddPoint(latlng) : null,
+              onTap: widget.editable ? (_, latlng) => _addPoint(latlng) : null,
               interactionOptions: InteractionOptions(
                 flags: ~InteractiveFlag.doubleTapZoom,
               ),
@@ -214,47 +176,67 @@ class _SharedMapState extends State<SharedMap> {
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.example.rotmeet',
               ),
+              // If we've fetched a road-following route, draw it. Otherwise
+              // draw a straight polyline between the points (useful in edit mode).
+              if (_routePoints.isNotEmpty)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _routePoints,
+                      color: Colors.blueAccent,
+                      strokeWidth: 4.0,
+                    ),
+                  ],
+                )
+              else if (_points.length > 1)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _points,
+                      color: Colors.blue.withOpacity(0.7),
+                      strokeWidth: 2.5,
+                    ),
+                  ],
+                ),
+
+              // Markers for stops
               MarkerLayer(
                 markers: [
                   for (int i = 0; i < _points.length; i++)
                     Marker(
                       point: _points[i],
-                      width: 50,
-                      height: 50,
+                      width: 40,
+                      height: 40,
                       child: GestureDetector(
                         onLongPress: widget.editable
                             ? () {
                                 setState(() => _points.removeAt(i));
                               }
                             : null,
-                        child: Stack(
-                          alignment: Alignment.center,
+                        child: Column(
                           children: [
-                            Icon(
-                              Icons.location_on,
-                              color: Colors.red,
-                              size: 32,
-                            ),
-                            Positioned(
-                              top: 0,
-                              child: Container(
-                                width: 20,
-                                height: 20,
-                                decoration: BoxDecoration(
-                                  color: Colors.blue,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    '${i + 1}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.blue,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '${i + 1}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
+                            ),
+                            const Icon(
+                              Icons.location_on,
+                              color: Colors.red,
+                              size: 24,
                             ),
                           ],
                         ),
@@ -262,9 +244,60 @@ class _SharedMapState extends State<SharedMap> {
                     ),
                 ],
               ),
-              if (_polylinePoints.isNotEmpty)
-                PolylineLayer(
-                  polylines: [Polyline(points: _polylinePoints, color: Colors.blue, strokeWidth: 4.0)],
+
+              // live vehicle markers: prefer `livePositions` (multiple),
+              // otherwise fall back to single `livePosition`.
+              if ((widget.livePositions?.isNotEmpty ?? false))
+                MarkerLayer(
+                  markers: widget.livePositions!
+                      .map(
+                        (p) => Marker(
+                          point: p,
+                          width: 44,
+                          height: 44,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.black,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(color: Colors.black26, blurRadius: 4),
+                              ],
+                            ),
+                            padding: const EdgeInsets.all(6),
+                            child: const Icon(
+                              Icons.directions_car,
+                              color: Colors.yellow,
+                              size: 16,
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                )
+              else if (widget.livePosition != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: widget.livePosition!,
+                      width: 48,
+                      height: 48,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(color: Colors.black26, blurRadius: 4),
+                          ],
+                        ),
+                        padding: const EdgeInsets.all(6),
+                        child: const Icon(
+                          Icons.directions_car,
+                          color: Colors.yellow,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -287,7 +320,10 @@ class _SharedMapState extends State<SharedMap> {
                 ),
                 Text(
                   'Noktalar: ${_points.length}',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),

@@ -17,7 +17,8 @@ class _LoginPageState extends State<LoginPage> {
   final _passwordController = TextEditingController();
   bool _loading = false;
 
-  void _show(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  void _show(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
   Future<void> _signIn() async {
     setState(() => _loading = true);
@@ -30,7 +31,10 @@ class _LoginPageState extends State<LoginPage> {
         return;
       }
 
-      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
+      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
       final uid = cred.user!.uid;
 
       // First check custom claims from ID token (server-side source of truth for admin)
@@ -38,7 +42,9 @@ class _LoginPageState extends State<LoginPage> {
       final claims = idTokenResult.claims;
       final isAdmin = claims != null && claims['admin'] == true;
       if (isAdmin) {
-        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const AdminPage()));
+        Navigator.of(
+          context,
+        ).pushReplacement(MaterialPageRoute(builder: (_) => const AdminPage()));
         return;
       }
 
@@ -55,11 +61,17 @@ class _LoginPageState extends State<LoginPage> {
       }
 
       if (role == 'admin') {
-        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const AdminPage()));
+        Navigator.of(
+          context,
+        ).pushReplacement(MaterialPageRoute(builder: (_) => const AdminPage()));
       } else if (role == 'driver') {
-        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const DriverPage()));
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const DriverPage()),
+        );
       } else {
-        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const UserPage()));
+        Navigator.of(
+          context,
+        ).pushReplacement(MaterialPageRoute(builder: (_) => const UserPage()));
       }
     } on FirebaseAuthException catch (e) {
       _show(e.message ?? 'Giriş hatası');
@@ -80,18 +92,94 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Giriş')),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            TextField(controller: _emailController, decoration: const InputDecoration(labelText: 'Email')),
-            const SizedBox(height: 8),
-            TextField(controller: _passwordController, decoration: const InputDecoration(labelText: 'Şifre'), obscureText: true),
-            const SizedBox(height: 16),
-            _loading ? const CircularProgressIndicator() : ElevatedButton(onPressed: _signIn, child: const Text('Giriş Yap')),
-          ],
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xFF6A11CB), Color(0xFF2575FC)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.lock_outline, size: 72, color: Colors.white),
+                const SizedBox(height: 16),
+                const Text(
+                  'Hoşgeldiniz',
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                Card(
+                  elevation: 8,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  color: Colors.white.withOpacity(0.95),
+                  child: Padding(
+                    padding: const EdgeInsets.all(24.0),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _emailController,
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.email_outlined),
+                            labelText: 'Email',
+                            border: OutlineInputBorder(),
+                          ),
+                          onSubmitted: (_) => _signIn(),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _passwordController,
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.lock_outline),
+                            labelText: 'Şifre',
+                            border: OutlineInputBorder(),
+                          ),
+                          obscureText: true,
+                          onSubmitted: (_) => _signIn(),
+                        ),
+                        const SizedBox(height: 24),
+                        _loading
+                            ? const CircularProgressIndicator()
+                            : SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton(
+                                  onPressed: _signIn,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF2575FC),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    elevation: 4,
+                                  ),
+                                  child: const Text(
+                                    'Giriş Yap',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

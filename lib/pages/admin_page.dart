@@ -40,22 +40,21 @@ class _AdminPageState extends State<AdminPage> {
   Future<void> _createAccount() async {
     final email = _emailController.text.trim();
     final name = _nameController.text.trim();
-    final password = _passwordController.text;
-    if (email.isEmpty || name.isEmpty || password.isEmpty) {
-      _show('Email, İsim ve Şifre gerekli');
-      return;
-    }
-    if (password.length < 6) {
-      _show('Şifre en az 6 karakter olmalı');
+    if (email.isEmpty || name.isEmpty) {
+      _show('Email ve İsim gerekli');
       return;
     }
 
     setState(() => _loading = true);
     try {
-      // Create Auth user with admin-provided password (handled securely by Firebase Auth).
+      // Generate a temporary password for the new user (not stored in Firestore).
+      // User will need to reset password to set their own secure password.
+      final tempPassword = _generateTempPassword();
+      
+      // Create Auth user (password is handled securely by Firebase Auth).
       final userCred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
         email: email,
-        password: password,
+        password: tempPassword,
       );
       final uid = userCred.user!.uid;
 
@@ -67,10 +66,10 @@ class _AdminPageState extends State<AdminPage> {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // TODO: Password reset email can be sent here if needed in future.
-      // await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      // Send password reset email so user can set their own password.
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
 
-      _show('Kullanıcı oluşturuldu: $email');
+      _show('Kullanıcı oluşturuldu. Şifre sıfırlama e-postası gönderildi.');
       _emailController.clear();
       _nameController.clear();
       _passwordController.clear();
@@ -84,68 +83,10 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
-  Future<void> _saveRoute(List<LatLng> points) async {
-    final routeName = _routeNameController.text.trim();
-    if (routeName.isEmpty) {
-      _show('Rota adı gerekli');
-      return;
-    }
-    if (points.isEmpty) {
-      _show('En az bir nokta ekleyin');
-      return;
-    }
-
-    setState(() => _loading = true);
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        _show('Kullanıcı oturum açmamış');
-        return;
-      }
-
-      // Convert LatLng points to GeoPoints with stop information
-      final stops = <Map<String, dynamic>>[];
-      for (int i = 0; i < points.length; i++) {
-        stops.add({
-          'stopId': 'stop_${DateTime.now().millisecondsSinceEpoch}_$i',
-          'name': 'Durak ${i + 1}',
-          'position': GeoPoint(points[i].latitude, points[i].longitude),
-          'order': i,
-          'radiusMeters': 50,
-          'notifyOnApproach': i > 0, // İlk durakta bildirim yok
-        });
-      }
-
-      // Try to fetch OSRM polyline for nicer route geometry. If it fails, continue without it.
-      List<LatLng> polylinePoints = [];
-      try {
-        polylinePoints = await _fetchRouteFromOSRM(points);
-      } catch (e) {
-        // ignore, we'll save without polyline
-      }
-
-      // Create route document in Firestore
-      await FirebaseFirestore.instance.collection('routes').add({
-        'name': routeName,
-        'description': '',
-        'createdBy': user.uid,
-        'createdAt': FieldValue.serverTimestamp(),
-        'stops': stops,
-        'polyline': polylinePoints
-            .map((p) => {'latitude': p.latitude, 'longitude': p.longitude}).toList(),
-      });
-
-      _show('Rota kaydedildi: $routeName (${points.length} durak)');
-      _routeNameController.clear();
-      setState(() {
-        _routePoints = [];
-        _routePolyline = polylinePoints;
-      });
-    } catch (e) {
-      _show('Rota kaydedilemedi: $e');
-    } finally {
-      setState(() => _loading = false);
-    }
+  String _generateTempPassword() {
+    // Generate a temporary random password (user will reset it).
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#\$%';
+    return List.generate(16, (i) => chars[DateTime.now().microsecond % chars.length]).join();
   }
 
   Future<void> _signOut() async {
@@ -487,26 +428,20 @@ class _AdminPageState extends State<AdminPage> {
         const SizedBox(height: 12),
         Row(
           children: [
-            SizedBox(
-              width: 240,
-              child: TextField(controller: _liveVehicleController, decoration: const InputDecoration(labelText: 'Vehicle ID')),
-            ),
-            const SizedBox(width: 12),
-            SizedBox(
-              width: 240,
-              child: TextField(
-                decoration: const InputDecoration(labelText: 'Route ID (optional)'),
-                onChanged: (v) => setState(() => _liveSelectedRouteId = v.isNotEmpty ? v : null),
-              ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton(
-              onPressed: () {
-                // clear vehicle id
-                _liveVehicleController.clear();
-              },
-              child: const Text('Temizle'),
-            ),
+            SharedMap(editable: true),
+            const Text('Yeni Hesap Oluştur', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            TextField(controller: _emailController, decoration: const InputDecoration(labelText: 'Email')),
+            const SizedBox(height: 8),
+            TextField(controller: _nameController, decoration: const InputDecoration(labelText: 'İsim')),
+            const SizedBox(height: 8),
+            DropdownButton<String>(value: _selectedRole, items: const [
+              DropdownMenuItem(value: 'user', child: Text('User')),
+              DropdownMenuItem(value: 'driver', child: Text('Driver')),
+              DropdownMenuItem(value: 'admin', child: Text('Admin')),
+            ], onChanged: (v) => setState(() => _selectedRole = v ?? 'user')),
+            const SizedBox(height: 16),
+            _loading ? const CircularProgressIndicator() : ElevatedButton(onPressed: _createAccount, child: const Text('Hesap Oluştur')),
           ],
         ),
         const SizedBox(height: 12),
