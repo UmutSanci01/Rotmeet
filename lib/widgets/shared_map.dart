@@ -111,32 +111,64 @@ class _SharedMapState extends State<SharedMap> {
   }
 
   Future<void> _tryAddPoint(LatLng point) async {
-    // Validate that the tapped location is likely on land using Nominatim reverse geocoding.
+    // Check if point is on land using Nominatim reverse geocoding
     final onLand = await _isOnLand(point);
     if (!onLand) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Seçilen nokta kara değil — lütfen başka bir nokta seçin.')));
       return;
     }
 
+    // Point passed validation, add it to the route
     setState(() {
       _points.add(point);
     });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Nokta eklendi (${_points.length} toplam)')),
+    );
   }
 
   Future<bool> _isOnLand(LatLng point) async {
     try {
-      final url = Uri.parse('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.latitude}&lon=${point.longitude}');
-      final resp = await http.get(url, headers: {'User-Agent': 'RotmeetApp/1.0 (+https://example.com)'}).timeout(const Duration(seconds: 5));
+      final url = Uri.parse('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.latitude}&lon=${point.longitude}&zoom=18');
+      final resp = await http.get(
+        url, 
+        headers: {'User-Agent': 'RotmeetApp/1.0 (+https://example.com)'}
+      ).timeout(const Duration(seconds: 5));
+      
       if (resp.statusCode != 200) return false;
+      
       final jsonBody = json.decode(resp.body) as Map<String, dynamic>;
-      // If Nominatim returns an address or a display_name, consider it land.
+      
+      // Check for error responses
       if (jsonBody.containsKey('error')) return false;
-      if (jsonBody.containsKey('address') || (jsonBody['display_name'] != null && (jsonBody['display_name'] as String).isNotEmpty)) {
+      
+      // Get address classification (e.g., "water", "forest", "building", "road", etc.)
+      final addressClass = jsonBody['address_type'] as String?;
+      final displayName = jsonBody['display_name'] as String?;
+      
+      // Reject water bodies, natural features, parks (unless they have a specific address)
+      if (addressClass != null) {
+        final landExcludeList = ['water', 'waterway', 'bay', 'sea', 'lake', 'river', 'ocean', 'wetland', 'glacier'];
+        if (landExcludeList.contains(addressClass.toLowerCase())) {
+          return false;
+        }
+      }
+      
+      // If display_name exists and doesn't just say "water" or similar, consider it land
+      if (displayName != null && displayName.isNotEmpty && !displayName.toLowerCase().contains('water')) {
         return true;
       }
+      
+      // If address exists (building, street, city, etc.), it's land
+      final address = jsonBody['address'] as Map<String, dynamic>?;
+      if (address != null && address.isNotEmpty) {
+        return true;
+      }
+      
       return false;
     } catch (e) {
-      // In case of network errors, be conservative and allow point (to avoid blocking offline flows).
+      // On timeout or network error, allow point (don't block admin workflows)
       return true;
     }
   }
