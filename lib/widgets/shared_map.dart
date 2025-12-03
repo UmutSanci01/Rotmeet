@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 
 /// Ortak harita bileşeni. flutter_map + OpenStreetMap kullanıyor.
 /// Editable: true -> harita etkileşimli (sürükleme, zoom)
@@ -28,12 +30,19 @@ class SharedMap extends StatefulWidget {
 class _SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
+  List<LatLng> _routePoints = []; // points interpolated along roads (OSRM)
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
     _points = widget.initialPoints ?? [];
+    // attempt to build a road route for initial points
+    if (_points.length > 1) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _fetchRouteAlongRoads(_points),
+      );
+    }
   }
 
   @override
@@ -45,6 +54,14 @@ class _SharedMapState extends State<SharedMap> {
       setState(() {
         _points = newPoints;
       });
+      // when points change, try to fetch a road-following route
+      if (_points.length > 1) {
+        _fetchRouteAlongRoads(_points);
+      } else {
+        setState(() {
+          _routePoints = [];
+        });
+      }
       if (_points.isNotEmpty) {
         try {
           _mapController.move(_points.first, widget.initialZoom);
@@ -85,6 +102,42 @@ class _SharedMapState extends State<SharedMap> {
     );
   }
 
+  Future<void> _fetchRouteAlongRoads(List<LatLng> points) async {
+    try {
+      // OSRM expects lon,lat pairs
+      final coords = points
+          .map((p) => '${p.longitude},${p.latitude}')
+          .join(';');
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson',
+      );
+      final res = await http.get(url).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final body = json.decode(res.body) as Map<String, dynamic>;
+        if (body.containsKey('routes') && (body['routes'] as List).isNotEmpty) {
+          final geo = body['routes'][0]['geometry'];
+          if (geo != null && geo is Map && geo['coordinates'] is List) {
+            final coordsList = geo['coordinates'] as List;
+            final List<LatLng> roadPoints = coordsList.map<LatLng>((c) {
+              // OSRM geojson coords are [lon, lat]
+              final lon = (c[0] as num).toDouble();
+              final lat = (c[1] as num).toDouble();
+              return LatLng(lat, lon);
+            }).toList();
+            setState(() {
+              _routePoints = roadPoints;
+            });
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      // ignore and fallthrough to clearing route
+    }
+    // if anything fails, clear routePoints so UI falls back to direct lines
+    if (mounted) setState(() => _routePoints = []);
+  }
+
   @override
   Widget build(BuildContext context) {
     final center =
@@ -115,6 +168,28 @@ class _SharedMapState extends State<SharedMap> {
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.example.rotmeet',
               ),
+              // If we've fetched a road-following route, draw it. Otherwise
+              // draw a straight polyline between the points (useful in edit mode).
+              if (_routePoints.isNotEmpty)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _routePoints,
+                      color: Colors.blueAccent,
+                      strokeWidth: 4.0,
+                    ),
+                  ],
+                )
+              else if (_points.length > 1)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _points,
+                      color: Colors.blue.withOpacity(0.7),
+                      strokeWidth: 2.5,
+                    ),
+                  ],
+                ),
               MarkerLayer(
                 markers: [
                   for (int i = 0; i < _points.length; i++)
