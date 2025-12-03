@@ -57,37 +57,63 @@ class _DriverPageState extends State<DriverPage> {
         ),
         child: Column(
           children: [
+            // Live location stream - listen for driver's vehicle location and pass
+            // it to the map so the vehicle is shown in real time.
             Expanded(
               flex: 2,
-              child: SharedMap(
-                initialPoints: _selectedStops
-                    .whereType<Map<String, dynamic>>()
-                    .map((stop) {
-                      try {
-                        final pos = stop['position'];
-                        if (pos != null && pos is GeoPoint) {
-                          return LatLng(pos.latitude, pos.longitude);
-                        }
-                      } catch (e) {
-                        // ignore mapping errors
-                      }
-                      return null;
-                    })
-                    .whereType<LatLng>()
-                    .toList(),
-                initialCenter: _selectedStops.isNotEmpty
-                    ? _selectedStops
-                          .whereType<Map<String, dynamic>>()
-                          .map((stop) {
+              child: StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('live_locations')
+                    .where('driverUid', isEqualTo: user!.uid)
+                    .snapshots(),
+                builder: (context, liveSnap) {
+                  LatLng? livePos;
+                  if (liveSnap.hasData && liveSnap.data!.docs.isNotEmpty) {
+                    final doc = liveSnap.data!.docs.first;
+                    final data = doc.data() as Map<String, dynamic>;
+                    final pos = data['position'];
+                    if (pos != null && pos is GeoPoint) {
+                      livePos = LatLng(pos.latitude, pos.longitude);
+                    }
+                  }
+
+                  return SharedMap(
+                    initialPoints: _selectedStops
+                        .whereType<Map<String, dynamic>>()
+                        .map((stop) {
+                          try {
                             final pos = stop['position'];
                             if (pos != null && pos is GeoPoint) {
                               return LatLng(pos.latitude, pos.longitude);
                             }
-                            return null;
-                          })
-                          .whereType<LatLng>()
-                          .first
-                    : null,
+                          } catch (e) {
+                            // ignore mapping errors
+                          }
+                          return null;
+                        })
+                        .whereType<LatLng>()
+                        .toList(),
+                    initialCenter:
+                        livePos ??
+                        (_selectedStops.isNotEmpty
+                            ? _selectedStops
+                                  .whereType<Map<String, dynamic>>()
+                                  .map((stop) {
+                                    final pos = stop['position'];
+                                    if (pos != null && pos is GeoPoint) {
+                                      return LatLng(
+                                        pos.latitude,
+                                        pos.longitude,
+                                      );
+                                    }
+                                    return null;
+                                  })
+                                  .whereType<LatLng>()
+                                  .first
+                            : null),
+                    livePosition: livePos,
+                  );
+                },
               ),
             ),
             Expanded(

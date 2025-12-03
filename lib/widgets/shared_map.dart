@@ -12,6 +12,8 @@ class SharedMap extends StatefulWidget {
   final List<LatLng>? initialPoints;
   final void Function(List<LatLng> points)? onRouteSaved;
   final LatLng? initialCenter;
+  final LatLng? livePosition;
+  final List<LatLng>? livePositions;
   final double initialZoom;
 
   const SharedMap({
@@ -20,6 +22,8 @@ class SharedMap extends StatefulWidget {
     this.initialPoints,
     this.onRouteSaved,
     this.initialCenter,
+    this.livePosition,
+    this.livePositions,
     this.initialZoom = 13.0,
   }) : super(key: key);
 
@@ -190,6 +194,8 @@ class _SharedMapState extends State<SharedMap> {
                     ),
                   ],
                 ),
+
+              // Markers for stops
               MarkerLayer(
                 markers: [
                   for (int i = 0; i < _points.length; i++)
@@ -234,6 +240,61 @@ class _SharedMapState extends State<SharedMap> {
                     ),
                 ],
               ),
+
+              // live vehicle markers: prefer `livePositions` (multiple),
+              // otherwise fall back to single `livePosition`.
+              if ((widget.livePositions?.isNotEmpty ?? false))
+                MarkerLayer(
+                  markers: widget.livePositions!
+                      .map(
+                        (p) => Marker(
+                          point: p,
+                          width: 44,
+                          height: 44,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.black,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(color: Colors.black26, blurRadius: 4),
+                              ],
+                            ),
+                            padding: const EdgeInsets.all(6),
+                            child: const Icon(
+                              Icons.directions_car,
+                              color: Colors.yellow,
+                              size: 16,
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                )
+              else if (widget.livePosition != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: widget.livePosition!,
+                      width: 48,
+                      height: 48,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(color: Colors.black26, blurRadius: 4),
+                          ],
+                        ),
+                        padding: const EdgeInsets.all(6),
+                        child: const Icon(
+                          Icons.directions_car,
+                          color: Colors.yellow,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),

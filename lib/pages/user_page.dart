@@ -106,35 +106,64 @@ class _UserPageState extends State<UserPage> {
           children: [
             Expanded(
               flex: 2,
-              child: SharedMap(
-                initialPoints: _selectedStops
-                    .whereType<Map<String, dynamic>>()
-                    .map((stop) {
-                      try {
-                        final pos = stop['position'];
-                        if (pos != null && pos is GeoPoint) {
-                          return LatLng(pos.latitude, pos.longitude);
-                        }
-                      } catch (e) {
-                        // ignore mapping errors
+              child: StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('live_locations')
+                    .snapshots(),
+                builder: (context, liveSnap) {
+                  if (liveSnap.connectionState == ConnectionState.waiting)
+                    return const Center(child: CircularProgressIndicator());
+
+                  // Build a list of live vehicle positions to show on the map
+                  final livePositions = <LatLng>[];
+                  if (liveSnap.hasData) {
+                    for (final doc in liveSnap.data!.docs) {
+                      final data = doc.data() as Map<String, dynamic>;
+                      final pos = data['position'];
+                      if (pos != null && pos is GeoPoint) {
+                        livePositions.add(LatLng(pos.latitude, pos.longitude));
                       }
-                      return null;
-                    })
-                    .whereType<LatLng>()
-                    .toList(),
-                initialCenter: _selectedStops.isNotEmpty
-                    ? _selectedStops
-                          .whereType<Map<String, dynamic>>()
-                          .map((stop) {
+                    }
+                  }
+
+                  // Determine initial center: prefer the first live position, otherwise first selected stop
+                  LatLng? center;
+                  if (livePositions.isNotEmpty) {
+                    center = livePositions.first;
+                  } else if (_selectedStops.isNotEmpty) {
+                    center = _selectedStops
+                        .whereType<Map<String, dynamic>>()
+                        .map((stop) {
+                          final pos = stop['position'];
+                          if (pos != null && pos is GeoPoint) {
+                            return LatLng(pos.latitude, pos.longitude);
+                          }
+                          return null;
+                        })
+                        .whereType<LatLng>()
+                        .first;
+                  }
+
+                  return SharedMap(
+                    initialPoints: _selectedStops
+                        .whereType<Map<String, dynamic>>()
+                        .map((stop) {
+                          try {
                             final pos = stop['position'];
                             if (pos != null && pos is GeoPoint) {
                               return LatLng(pos.latitude, pos.longitude);
                             }
-                            return null;
-                          })
-                          .whereType<LatLng>()
-                          .first
-                    : null,
+                          } catch (e) {
+                            // ignore mapping errors
+                          }
+                          return null;
+                        })
+                        .whereType<LatLng>()
+                        .toList(),
+                    initialCenter: center,
+                    livePositions: livePositions,
+                  );
+                },
               ),
             ),
             Expanded(
