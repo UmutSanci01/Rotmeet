@@ -37,6 +37,30 @@ class _SharedMapState extends State<SharedMap> {
   }
 
   @override
+  void didUpdateWidget(covariant SharedMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // If parent passes new points, update internal points list so markers refresh
+    final newPoints = widget.initialPoints ?? [];
+    if (newPoints != oldWidget.initialPoints) {
+      setState(() {
+        _points = newPoints;
+      });
+      if (_points.isNotEmpty) {
+        try {
+          _mapController.move(_points.first, widget.initialZoom);
+        } catch (_) {}
+      }
+    }
+    // If initial center changed, move map
+    if (widget.initialCenter != null &&
+        widget.initialCenter != oldWidget.initialCenter) {
+      try {
+        _mapController.move(widget.initialCenter!, widget.initialZoom);
+      } catch (_) {}
+    }
+  }
+
+  @override
   void dispose() {
     _mapController.dispose();
     super.dispose();
@@ -63,13 +87,15 @@ class _SharedMapState extends State<SharedMap> {
 
   @override
   Widget build(BuildContext context) {
-    final center = widget.initialCenter ?? const LatLng(41.0082, 28.9784); // İstanbul default
+    final center =
+        widget.initialCenter ??
+        const LatLng(41.0082, 28.9784); // İstanbul default
 
     return Column(
       children: [
         Container(
-          height: 300,
-          margin: const EdgeInsets.symmetric(vertical: 16),
+          height: 180,
+          margin: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Colors.grey[400]!, width: 2),
@@ -154,7 +180,10 @@ class _SharedMapState extends State<SharedMap> {
                 ),
                 Text(
                   'Noktalar: ${_points.length}',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),
