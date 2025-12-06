@@ -33,6 +33,10 @@ class SharedMap extends StatefulWidget {
 
   @override
   State<SharedMap> createState() => _SharedMapState();
+
+  static void addUserMarker(String uid, LatLng latLng) {
+
+  }
 }
 
 class _SharedMapState extends State<SharedMap> {
