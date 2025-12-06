@@ -261,8 +261,6 @@ class AppTheme {
         onSecondary: neutralWhite,
         error: errorRed,
         onError: neutralWhite,
-        background: neutralWhite,
-        onBackground: neutralGray900,
         surface: neutralGray100,
         onSurface: neutralGray900,
       ),

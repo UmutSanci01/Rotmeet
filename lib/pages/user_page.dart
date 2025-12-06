@@ -111,8 +111,9 @@ class _UserPageState extends State<UserPage> {
                     .collection('live_locations')
                     .snapshots(),
                 builder: (context, liveSnap) {
-                  if (liveSnap.connectionState == ConnectionState.waiting)
+                  if (liveSnap.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());
+                  }
 
                   // Build a list of live vehicle positions to show on the map
                   final livePositions = <LatLng>[];
@@ -161,7 +162,7 @@ class _UserPageState extends State<UserPage> {
                         .whereType<LatLng>()
                         .toList(),
                     initialCenter: center,
-                    livePositions: livePositions,
+                    livePositions: livePositions, initialPolylinePoints: [],
                   );
                 },
               ),
@@ -174,12 +175,14 @@ class _UserPageState extends State<UserPage> {
                     .doc(user!.uid)
                     .get(),
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting)
+                  if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());
-                  if (!snapshot.hasData || !snapshot.data!.exists)
+                  }
+                  if (!snapshot.hasData || !snapshot.data!.exists) {
                     return const Center(
                       child: Text('Kullanıcı verisi bulunamadı.'),
                     );
+                  }
 
                   final data = snapshot.data!.data() as Map<String, dynamic>;
                   final name = data['name'] ?? '';
@@ -244,10 +247,11 @@ class _UserPageState extends State<UserPage> {
                                 .snapshots(),
                             builder: (context, routeSnap) {
                               if (routeSnap.connectionState ==
-                                  ConnectionState.waiting)
+                                  ConnectionState.waiting) {
                                 return const Center(
                                   child: CircularProgressIndicator(),
                                 );
+                              }
                               if (routeSnap.hasError) {
                                 debugPrint(
                                   '❌ Firestore Error: ${routeSnap.error}',
@@ -325,7 +329,7 @@ class _UserPageState extends State<UserPage> {
                               debugPrint(
                                 '📍 Total routes from Firestore: ${allRoutes.length}',
                               );
-                              debugPrint('📍 Current user UID: ${user?.uid}');
+                              debugPrint('📍 Current user UID: ${user.uid}');
 
                               // Sort by createdAt (newest first) - client side
                               allRoutes.sort((a, b) {
@@ -336,8 +340,9 @@ class _UserPageState extends State<UserPage> {
                                 final bCreatedAt =
                                     bData['createdAt'] as Timestamp?;
 
-                                if (aCreatedAt == null && bCreatedAt == null)
+                                if (aCreatedAt == null && bCreatedAt == null) {
                                   return 0;
+                                }
                                 if (aCreatedAt == null) return 1;
                                 if (bCreatedAt == null) return -1;
                                 return bCreatedAt.compareTo(aCreatedAt);

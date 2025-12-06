@@ -3,8 +3,6 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 // optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
 // import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
@@ -14,6 +12,7 @@ import 'dart:convert';
 class SharedMap extends StatefulWidget {
   final bool editable;
   final List<LatLng>? initialPoints;
+  final List<LatLng>? initialPolylinePoints;
   final void Function(List<LatLng> points)? onRouteSaved;
   final LatLng? initialCenter;
   final LatLng? livePosition;
@@ -29,7 +28,8 @@ class SharedMap extends StatefulWidget {
     this.livePosition,
     this.livePositions,
     this.initialZoom = 13.0,
-  }) : super(key: key);
+    this.initialPolylinePoints,
+  });
 
   @override
   State<SharedMap> createState() => _SharedMapState();
@@ -45,8 +45,11 @@ class _SharedMapState extends State<SharedMap> {
     super.initState();
     _mapController = MapController();
     _points = widget.initialPoints ?? [];
-    // attempt to build a road route for initial points
-    if (_points.length > 1) {
+    // initialize route polyline from provided initialPolylinePoints if present
+    _routePoints = widget.initialPolylinePoints ?? [];
+
+    // if no initial polyline provided but we have >1 points, attempt OSRM
+    if (_routePoints.isEmpty && _points.length > 1) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _fetchRouteAlongRoads(_points),
       );
@@ -75,6 +78,12 @@ class _SharedMapState extends State<SharedMap> {
           _mapController.move(_points.first, widget.initialZoom);
         } catch (_) {}
       }
+    }
+    // If parent provided/updated a precomputed polyline, sync it
+    if (widget.initialPolylinePoints != oldWidget.initialPolylinePoints) {
+      setState(() {
+        _routePoints = widget.initialPolylinePoints ?? [];
+      });
     }
     // If initial center changed, move map
     if (widget.initialCenter != null &&

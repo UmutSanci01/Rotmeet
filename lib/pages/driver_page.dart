@@ -111,7 +111,7 @@ class _DriverPageState extends State<DriverPage> {
                                   .whereType<LatLng>()
                                   .first
                             : null),
-                    livePosition: livePos,
+                    livePosition: livePos, initialPolylinePoints: [],
                   );
                 },
               ),
@@ -121,15 +121,17 @@ class _DriverPageState extends State<DriverPage> {
               child: FutureBuilder<DocumentSnapshot>(
                 future: FirebaseFirestore.instance
                     .collection('users')
-                    .doc(user!.uid)
+                    .doc(user.uid)
                     .get(),
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting)
+                  if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());
-                  if (!snapshot.hasData || !snapshot.data!.exists)
+                  }
+                  if (!snapshot.hasData || !snapshot.data!.exists) {
                     return const Center(
                       child: Text('Kullanıcı verisi bulunamadı.'),
                     );
+                  }
 
                   final data = snapshot.data!.data() as Map<String, dynamic>;
                   final name = data['name'] ?? '';
@@ -183,10 +185,11 @@ class _DriverPageState extends State<DriverPage> {
                                 .snapshots(),
                             builder: (context, routeSnap) {
                               if (routeSnap.connectionState ==
-                                  ConnectionState.waiting)
+                                  ConnectionState.waiting) {
                                 return const Center(
                                   child: CircularProgressIndicator(),
                                 );
+                              }
                               if (routeSnap.hasError) {
                                 return Center(
                                   child: Text(
@@ -217,8 +220,9 @@ class _DriverPageState extends State<DriverPage> {
                                 final bCreatedAt =
                                     bData['createdAt'] as Timestamp?;
 
-                                if (aCreatedAt == null && bCreatedAt == null)
+                                if (aCreatedAt == null && bCreatedAt == null) {
                                   return 0;
+                                }
                                 if (aCreatedAt == null) return 1;
                                 if (bCreatedAt == null) return -1;
                                 return bCreatedAt.compareTo(aCreatedAt);
