@@ -3,6 +3,8 @@ import '../widgets/shared_map.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'login_page.dart';
+import 'loc.dart';
+import 'package:geolocator/geolocator.dart';
 
 class UserPage extends StatelessWidget {
   const UserPage({super.key});
@@ -38,6 +40,26 @@ class UserPage extends StatelessWidget {
                        Text('İsim: $name'),
                        const SizedBox(height: 8),
                        Text('Rol: $role'),
+                       // Text for location using loc.dart
+                       FutureBuilder(
+                        future: Geolocator.checkPermission(),
+                        builder: (_, snap) {
+                          return Text("Perm: ${snap.data}");
+                        },
+                      ),
+                       FutureBuilder(
+                         future: LocationService().getLocation(),
+                         builder: (context, locSnapshot) {
+                           if (locSnapshot.connectionState == ConnectionState.waiting) {
+                             return const Text('Konum yükleniyor...');
+                           }
+                           if (!locSnapshot.hasData || locSnapshot.data == null) {
+                             return const Text('Konum alınamadı.');
+                           }
+                           final position = locSnapshot.data!;
+                           return Text('Konum: Lat ${position.latitude}, Lon ${position.longitude}');
+                         },
+                       ),
                      ],
                    ),
                  );
