@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:rotmeet/pages/meeting_page.dart';
 import 'firebase_options.dart';
 import 'theme/app_theme.dart';
 import 'pages/login_page.dart';
+import 'pages/meeting_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,7 +20,8 @@ class RotMeetApp extends StatelessWidget {
     return MaterialApp(
       title: 'RotMeet',
       theme: AppTheme.lightTheme,
-      home: const LoginPage(),
+      // home: const LoginPage(),
+      home: const MeetingPage(),
       debugShowCheckedModeBanner: false,
     );
   }
