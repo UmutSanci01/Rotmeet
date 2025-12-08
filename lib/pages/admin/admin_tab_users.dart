@@ -47,25 +47,46 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     setState(() => _loading = true);
 
     try {
+      // Auth
       final cred = await FirebaseAuth.instance
           .createUserWithEmailAndPassword(email: email, password: password);
+
       final uid = cred.user!.uid;
 
+      // User metadata
       await FirebaseFirestore.instance.collection("users").doc(uid).set({
         "email": email,
         "name": name,
         "role": _selectedRole,
-        "homeLocation": {
-          "lat": _selectedLocation!.latitude,
-          "lon": _selectedLocation!.longitude,
-        },
         "createdAt": FieldValue.serverTimestamp(),
       });
 
+      // --- ROLÜNE GÖRE KONUM KAYDI ---
+      final loc = {
+        "uid": uid,
+        "lat": _selectedLocation!.latitude,
+        "lon": _selectedLocation!.longitude,
+        "createdAt": FieldValue.serverTimestamp(),
+      };
+
+      if (_selectedRole == "user") {
+        await FirebaseFirestore.instance
+            .collection("user_locations")
+            .doc(uid)
+            .set(loc);
+      } else if (_selectedRole == "driver") {
+        await FirebaseFirestore.instance
+            .collection("driver_locations")
+            .doc(uid)
+            .set(loc);
+      }
+
       _show("Kullanıcı oluşturuldu.");
+
       _emailController.clear();
       _nameController.clear();
       _passwordController.clear();
+
       setState(() {
         _selectedLocation = null;
         _selectedRole = 'user';
@@ -76,6 +97,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       setState(() => _loading = false);
     }
   }
+
 
   Future<void> _createStation() async {
     if (_stationLocation == null) {
@@ -90,14 +112,13 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     }
 
     try {
-      await FirebaseFirestore.instance.collection("stations").add({
+      await FirebaseFirestore.instance.collection("station_locations").add({
         "name": name,
-        "location": {
-          "lat": _stationLocation!.latitude,
-          "lon": _stationLocation!.longitude,
-        },
+        "lat": _stationLocation!.latitude,
+        "lon": _stationLocation!.longitude,
         "createdAt": FieldValue.serverTimestamp(),
       });
+
 
       _show("İstasyon oluşturuldu");
 
