@@ -18,6 +18,8 @@ class SharedMap extends StatefulWidget {
   final LatLng? livePosition;
   final List<LatLng>? livePositions;
   final double initialZoom;
+  final void Function(LatLng point)? onTap;
+  final LatLng? selectedMarker;
 
   const SharedMap({
     super.key,
@@ -29,7 +31,10 @@ class SharedMap extends StatefulWidget {
     this.livePositions,
     this.initialZoom = 13.0,
     this.initialPolylinePoints,
+    this.onTap,
+    this.selectedMarker,
   });
+  
 
   @override
   State<SharedMap> createState() => _SharedMapState();
@@ -179,7 +184,15 @@ class _SharedMapState extends State<SharedMap> {
             options: MapOptions(
               initialCenter: center,
               initialZoom: widget.initialZoom,
-              onTap: widget.editable ? (_, latlng) => _addPoint(latlng) : null,
+              onTap: widget.editable
+                ? (_, latlng) {
+                    if (widget.onTap != null) {
+                      widget.onTap!(latlng); // AdminPage konumu alır
+                    } else {
+                      _addPoint(latlng); // Normal rota çizimi
+                    }
+                  }
+                : null,
               interactionOptions: InteractionOptions(
                 flags: ~InteractiveFlag.doubleTapZoom,
               ),
@@ -211,6 +224,21 @@ class _SharedMapState extends State<SharedMap> {
                     ),
                   ],
                 ),
+            if (widget.selectedMarker != null)
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: widget.selectedMarker!,
+                    width: 40,
+                    height: 40,
+                    child: const Icon(
+                      Icons.location_pin,
+                      color: Colors.red,
+                      size: 40,
+                    ),
+                  )
+                ],
+              ),
 
               // Markers for stops
               MarkerLayer(
