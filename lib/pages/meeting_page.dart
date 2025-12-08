@@ -26,7 +26,7 @@ class _MeetingPageState extends State<MeetingPage> {
         title: const Text('Nokta tipi seç'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'start'), child: const Text('Başlangıç')),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'meeting'), child: const Text('Buluşma')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'meeting'), child: const Text('Yolcu')),
           TextButton(onPressed: () => Navigator.pop(ctx, 'end'), child: const Text('Bitiş')),
         ],
       ),
@@ -34,9 +34,13 @@ class _MeetingPageState extends State<MeetingPage> {
     if (sel == null) return;
 
     setState(() {
-      if (sel == 'start') startPoint = latlng;
-      else if (sel == 'meeting') meetingPoints.add(latlng);
-      else if (sel == 'end') endPoint = latlng;
+      if (sel == 'start') {
+        startPoint = latlng;
+      } else if (sel == 'meeting') {
+        meetingPoints.add(latlng);
+      } else if (sel == 'end') {
+        endPoint = latlng;
+      }
     });
   }
 
@@ -47,31 +51,44 @@ class _MeetingPageState extends State<MeetingPage> {
       );
       return;
     }
-    List<LatLng> pts = [startPoint!, ...meetingPoints, endPoint!];
+
+    final pts = [startPoint!, ...meetingPoints, endPoint!];
     final coords = pts.map((p) => '${p.longitude},${p.latitude}').join(';');
-    final url = Uri.parse(
-      'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson'
-    );
+    final url = Uri.parse('https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
 
     try {
       final resp = await http.get(url).timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
       final j = json.decode(resp.body) as Map<String, dynamic>;
-      if (j['code'] != 'Ok' || (j['routes'] as List).isEmpty) throw Exception('Rota yok');
+      if (j['code'] != 'Ok' || (j['routes'] as List).isEmpty) throw Exception('Route yok');
       final geom = (j['routes'] as List).first['geometry'] as Map<String, dynamic>;
       final coordsList = (geom['coordinates'] as List).cast<List<dynamic>>();
-      final poly = coordsList.map((c) => LatLng(
-        (c[1] as num).toDouble(),
-        (c[0] as num).toDouble(),
-      )).toList();
+      final poly = coordsList
+          .map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
+          .toList();
 
-      setState(() => routePoints = poly);
+      setState(() {
+        routePoints = poly;
+      });
 
-      if (routePoints.isNotEmpty) {
-        final avgLat = routePoints.map((p) => p.latitude).reduce((a, b) => a + b) / routePoints.length;
-        final avgLng = routePoints.map((p) => p.longitude).reduce((a, b) => a + b) / routePoints.length;
-        _mapController.move(LatLng(avgLat, avgLng), 12.0);
-      }
+      // Fit to show all points + route
+      final all = <LatLng>[];
+      all.addAll(pts);
+      all.addAll(routePoints);
+      final southLat = all.map((e) => e.latitude).reduce((a, b) => a < b ? a : b);
+      final northLat = all.map((e) => e.latitude).reduce((a, b) => a > b ? a : b);
+      final westLng  = all.map((e) => e.longitude).reduce((a, b) => a < b ? a : b);
+      final eastLng  = all.map((e) => e.longitude).reduce((a, b) => a > b ? a : b);
+
+      /* Bu kod bloğundaki fitBounds metodu ile ilgili hata(The method 'fitBounds' isn't defined for the type 'MapController'.
+Try correcting the name to the name of an existing method, or defining a method named 'fitBounds'.) düzeltilecek
+      */
+      // Düzeltilmiş hali:
+      // final bounds = LatLngBounds(LatLng(southLat, westLng), LatLng(northLat, eastLng));
+      // _mapController.fitBounds(
+      //   bounds,
+      //   options: FitBoundsOptions(padding: EdgeInsets.all(40)),
+      // );
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Rota hatası: $e')),
