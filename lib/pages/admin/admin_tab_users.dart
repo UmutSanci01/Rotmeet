@@ -1,3 +1,4 @@
+//admin_tab_users.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -16,6 +17,9 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
   final _emailController = TextEditingController();
   final _nameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _stationNameController = TextEditingController();
+  LatLng? _stationLocation;
+
 
   String _selectedRole = "user";
   bool _loading = false;
@@ -72,6 +76,40 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       setState(() => _loading = false);
     }
   }
+
+  Future<void> _createStation() async {
+    if (_stationLocation == null) {
+      _show("İstasyon için haritadan konum seçmelisin");
+      return;
+    }
+
+    final name = _stationNameController.text.trim();
+    if (name.isEmpty) {
+      _show("İstasyon adı boş olamaz");
+      return;
+    }
+
+    try {
+      await FirebaseFirestore.instance.collection("stations").add({
+        "name": name,
+        "location": {
+          "lat": _stationLocation!.latitude,
+          "lon": _stationLocation!.longitude,
+        },
+        "createdAt": FieldValue.serverTimestamp(),
+      });
+
+      _show("İstasyon oluşturuldu");
+
+      setState(() {
+        _stationLocation = null;
+      });
+      _stationNameController.clear();
+    } catch (e) {
+      _show("Hata: $e");
+    }
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -137,6 +175,44 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
                   onPressed: _createAccount,
                   child: const Text("Hesap Oluştur"),
                 ),
+          const SizedBox(height: 32),
+          const Text("İstasyon Oluştur",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          SizedBox(height: 12),
+
+          TextField(
+            controller: _stationNameController,
+            decoration: const InputDecoration(labelText: "İstasyon Adı"),
+          ),
+
+          const SizedBox(height: 12),
+
+          SizedBox(
+            height: 230,
+            child: SharedMap(
+              editable: true,
+              selectedMarker: _stationLocation,
+              initialPolylinePoints: const [],
+              onTap: (pos) => setState(() => _stationLocation = pos),
+            ),
+          ),
+
+          if (_stationLocation != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                "İstasyon Konumu → Lat: ${_stationLocation!.latitude}, "
+                "Lon: ${_stationLocation!.longitude}",
+              ),
+            ),
+
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: _createStation,
+            icon: const Icon(Icons.location_on),
+            label: const Text("İstasyon Oluştur"),
+          ),
+
         ],
       ),
     );
