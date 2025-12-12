@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 // optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
 // import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
@@ -37,14 +38,14 @@ class SharedMap extends StatefulWidget {
   
 
   @override
-  State<SharedMap> createState() => _SharedMapState();
+  State<SharedMap> createState() => SharedMapState();
 
   static void addUserMarker(String uid, LatLng latLng) {
 
   }
 }
 
-class _SharedMapState extends State<SharedMap> {
+class SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
   List<LatLng> _routePoints = []; // points interpolated along roads (OSRM)
@@ -60,7 +61,7 @@ class _SharedMapState extends State<SharedMap> {
     // if no initial polyline provided but we have >1 points, attempt OSRM
     if (_routePoints.isEmpty && _points.length > 1) {
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _fetchRouteAlongRoads(_points),
+        (_) => calculateRoute(),
       );
     }
   }
@@ -76,7 +77,7 @@ class _SharedMapState extends State<SharedMap> {
       });
       // when points change, try to fetch a road-following route
       if (_points.length > 1) {
-        _fetchRouteAlongRoads(_points);
+        calculateRoute();
       } else {
         setState(() {
           _routePoints = [];
@@ -118,6 +119,7 @@ class _SharedMapState extends State<SharedMap> {
   void _clearPoints() {
     setState(() {
       _points.clear();
+      _routePoints.clear();
     });
   }
 
@@ -128,10 +130,11 @@ class _SharedMapState extends State<SharedMap> {
     );
   }
 
-  Future<void> _fetchRouteAlongRoads(List<LatLng> points) async {
+  Future<void> calculateRoute() async {
+    if (_points.length < 2) return;
     try {
       // OSRM expects lon,lat pairs
-      final coords = points
+      final coords = _points
           .map((p) => '${p.longitude},${p.latitude}')
           .join(';');
       final url = Uri.parse(
@@ -159,9 +162,10 @@ class _SharedMapState extends State<SharedMap> {
       }
     } catch (e) {
       // ignore and fallthrough to clearing route
+      debugPrint("Route calculation error: $e");
     }
     // if anything fails, clear routePoints so UI falls back to direct lines
-    if (mounted) setState(() => _routePoints = []);
+    // if (mounted) setState(() => _routePoints = []); // Optional: keep direct lines if failed
   }
 
   @override
@@ -199,6 +203,7 @@ class _SharedMapState extends State<SharedMap> {
             ),
             children: [
               TileLayer(
+                tileProvider: CancellableNetworkTileProvider(),
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.example.rotmeet',
               ),
@@ -246,8 +251,8 @@ class _SharedMapState extends State<SharedMap> {
                   for (int i = 0; i < _points.length; i++)
                     Marker(
                       point: _points[i],
-                      width: 40,
-                      height: 40,
+                      width: 60,
+                      height: 60,
                       child: GestureDetector(
                         onLongPress: widget.editable
                             ? () {
@@ -355,16 +360,14 @@ class _SharedMapState extends State<SharedMap> {
                   label: const Text('Temizle'),
                 ),
                 ElevatedButton.icon(
+                  onPressed: _points.length > 1 ? calculateRoute : null,
+                  icon: const Icon(Icons.route),
+                  label: const Text('Rota'),
+                ),
+                ElevatedButton.icon(
                   onPressed: _points.isNotEmpty ? _saveRoute : null,
                   icon: const Icon(Icons.save),
                   label: const Text('Kaydet'),
-                ),
-                Text(
-                  'Noktalar: ${_points.length}',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
                 ),
               ],
             ),
