@@ -15,6 +15,9 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   // Key to access SharedMap state (e.g. for triggering route calculation)
   final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
 
+  // Input
+  final _routeNameController = TextEditingController();
+
   // Selections
   String? _selectedDriverId;
   String? _selectedStationId;
@@ -170,7 +173,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       return;
     }
 
-    final String routeName = "${_driverNames[_selectedDriverId]} Rota";
+    final String defaultName = "${_driverNames[_selectedDriverId]} Rota";
+    final String routeName = _routeNameController.text.trim().isNotEmpty 
+        ? _routeNameController.text.trim() 
+        : defaultName;
 
     try {
       await FirebaseFirestore.instance.collection("routes").add({
@@ -231,6 +237,16 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // 0. Route Name
+                TextField(
+                  controller: _routeNameController,
+                  decoration: const InputDecoration(
+                    labelText: "Rota Adı (İsteğe Bağlı)",
+                    hintText: "Örn: Sabah Servisi",
+                  ),
+                ),
+                const SizedBox(height: 16),
+
                 // 1. Driver Selection
                 DropdownButtonFormField<String>(
                   decoration: const InputDecoration(labelText: "Sürücü Seç (Başlangıç)"),
