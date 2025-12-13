@@ -26,6 +26,12 @@ class _DriverPageState extends State<DriverPage> {
   }
 
   void _selectRoute(String routeId, List<dynamic>? stops) {
+    debugPrint(
+      '[DriverPage] Selected route: $routeId, stops count: ${stops?.length ?? 0}',
+    );
+    if (stops != null && stops.isNotEmpty) {
+      debugPrint('[DriverPage] First stop: ${stops.first}');
+    }
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
@@ -77,42 +83,50 @@ class _DriverPageState extends State<DriverPage> {
                     }
                   }
 
-                  return SharedMap(
-                    initialPoints: _selectedStops
-                        .whereType<Map<String, dynamic>>()
-                        .map((stop) {
-                          try {
-                            final pos = stop['position'];
-                            if (pos != null && pos is GeoPoint) {
-                              return LatLng(pos.latitude, pos.longitude);
-                            }
-                          } catch (e) {
-                            // ignore mapping errors
+                  // Safely compute initial points and map center to avoid
+                  // calling `.first` on an empty iterable (which throws).
+                  // Support both old format (position: GeoPoint) and new format (lat/lon).
+                  final initialPoints = _selectedStops
+                      .whereType<Map<String, dynamic>>()
+                      .map((stop) {
+                        try {
+                          // Try old format: position as GeoPoint
+                          final pos = stop['position'];
+                          if (pos != null && pos is GeoPoint) {
+                            return LatLng(pos.latitude, pos.longitude);
                           }
-                          return null;
-                        })
-                        .whereType<LatLng>()
-                        .toList(),
-                    initialCenter:
-                        livePos ??
-                        (_selectedStops.isNotEmpty
-                            ? _selectedStops
-                                  .whereType<Map<String, dynamic>>()
-                                  .map((stop) {
-                                    final pos = stop['position'];
-                                    if (pos != null && pos is GeoPoint) {
-                                      return LatLng(
-                                        pos.latitude,
-                                        pos.longitude,
-                                      );
-                                    }
-                                    return null;
-                                  })
-                                  .whereType<LatLng>()
-                                  .first
-                            : null),
+                          // Try new format: lat and lon as direct fields
+                          final lat = stop['lat'];
+                          final lon = stop['lon'];
+                          if (lat != null && lon != null) {
+                            return LatLng(
+                              (lat as num).toDouble(),
+                              (lon as num).toDouble(),
+                            );
+                          }
+                        } catch (_) {}
+                        return null;
+                      })
+                      .whereType<LatLng>()
+                      .toList();
+
+                  debugPrint(
+                    '[DriverPage.SharedMap] initialPoints count: ${initialPoints.length}',
+                  );
+
+                  LatLng? computedCenter;
+                  if (livePos != null) {
+                    computedCenter = livePos;
+                  } else if (initialPoints.isNotEmpty) {
+                    computedCenter = initialPoints.first;
+                  } else {
+                    computedCenter = null;
+                  }
+
+                  return SharedMap(
+                    initialPoints: initialPoints,
+                    initialCenter: computedCenter,
                     livePosition: livePos,
-                    initialPolylinePoints: [],
                   );
                 },
               ),
@@ -181,9 +195,10 @@ class _DriverPageState extends State<DriverPage> {
                         const SizedBox(height: 8),
                         Expanded(
                           child: StreamBuilder<QuerySnapshot>(
-                            stream: FirebaseFirestore.instance
-                                .collection('routes')
-                                .snapshots(),
+                            stream: _buildRoutesStream(
+                              user.uid,
+                              data['routeIds'] as List<dynamic>?,
+                            ),
                             builder: (context, routeSnap) {
                               if (routeSnap.connectionState ==
                                   ConnectionState.waiting) {
@@ -202,8 +217,36 @@ class _DriverPageState extends State<DriverPage> {
                                 );
                               }
 
-                              if (!routeSnap.hasData ||
-                                  routeSnap.data!.docs.isEmpty) {
+                              // Filter routes: driver_id == uid OR documentId in routeIds
+                              final routeIdSet = <String>{};
+                              final routeIds =
+                                  data['routeIds'] as List<dynamic>?;
+                              if (routeIds != null) {
+                                routeIdSet.addAll(routeIds.whereType<String>());
+                              }
+
+                              debugPrint(
+                                '[DriverPage] User routeIds: $routeIds, set: $routeIdSet',
+                              );
+
+                              final filteredDocs = (routeSnap.data?.docs ?? [])
+                                  .where((doc) {
+                                    final docData =
+                                        doc.data() as Map<String, dynamic>;
+                                    final driverId =
+                                        docData['driver_id'] as String?;
+                                    final isDriver = driverId == user.uid;
+                                    final isInRouteIds = routeIdSet.contains(
+                                      doc.id,
+                                    );
+                                    debugPrint(
+                                      '[DriverPage] Route ${doc.id}: driverId=$driverId, isDriver=$isDriver, isInRouteIds=$isInRouteIds',
+                                    );
+                                    return isDriver || isInRouteIds;
+                                  })
+                                  .toList();
+
+                              if (filteredDocs.isEmpty) {
                                 return const Center(
                                   child: Text(
                                     'Rota bulunamadı.',
@@ -212,7 +255,7 @@ class _DriverPageState extends State<DriverPage> {
                                 );
                               }
 
-                              final allRoutes = routeSnap.data!.docs.toList();
+                              final allRoutes = filteredDocs.toList();
                               allRoutes.sort((a, b) {
                                 final aData = a.data() as Map<String, dynamic>;
                                 final bData = b.data() as Map<String, dynamic>;
@@ -317,5 +360,16 @@ class _DriverPageState extends State<DriverPage> {
         ),
       ),
     );
+  }
+
+  /// Build a stream that combines routes where:
+  /// 1. driver_id == uid (driver is assigned to the route)
+  /// 2. OR the route ID is in user's routeIds array (route is assigned to user)
+  Stream<QuerySnapshot> _buildRoutesStream(
+    String uid,
+    List<dynamic>? routeIds,
+  ) {
+    // Query all routes — filtering will be done in the builder
+    return FirebaseFirestore.instance.collection('routes').snapshots();
   }
 }
