@@ -60,7 +60,7 @@ class _DriverPageState extends State<DriverPage> {
             // Live location stream - listen for driver's vehicle location and pass
             // it to the map so the vehicle is shown in real time.
             Expanded(
-              flex: 2,
+              flex: 3,
               child: StreamBuilder<QuerySnapshot>(
                 stream: FirebaseFirestore.instance
                     .collection('live_locations')
@@ -111,13 +111,14 @@ class _DriverPageState extends State<DriverPage> {
                                   .whereType<LatLng>()
                                   .first
                             : null),
-                    livePosition: livePos, initialPolylinePoints: [],
+                    livePosition: livePos,
+                    initialPolylinePoints: [],
                   );
                 },
               ),
             ),
             Expanded(
-              flex: 3,
+              flex: 2,
               child: FutureBuilder<DocumentSnapshot>(
                 future: FirebaseFirestore.instance
                     .collection('users')
