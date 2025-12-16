@@ -60,6 +60,7 @@ class _UserPageState extends State<UserPage> {
 
     return Scaffold(
       appBar: AppBar(
+        elevation: 0,
         title: const Text('Kullanıcı Sayfası'),
         actions: [
           IconButton(
@@ -69,272 +70,277 @@ class _UserPageState extends State<UserPage> {
         ],
       ),
 
-      body: Column(
-        children: [
-          // 🟦 HARİTA — seçilen rotanın durakları ile
-          Expanded(
-            flex: 2,
-            child: ClipRect(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('live_locations')
-                    .snapshots(),
-                builder: (context, liveSnap) {
-                  // Collect all live positions for vehicles
-                  final livePositions = <LatLng>[];
-                  if (liveSnap.hasData) {
-                    for (final doc in liveSnap.data!.docs) {
-                      final data = doc.data() as Map<String, dynamic>;
-                      final pos = data['position'];
-                      if (pos != null && pos is GeoPoint) {
-                        livePositions.add(LatLng(pos.latitude, pos.longitude));
+      body: SingleChildScrollView(
+        child: SafeArea(
+          child: Column(
+            children: [
+              // 🟦 HARİTA — sabit yükseklik, rota durakları göster
+              Container(
+                height: 200,
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('live_locations')
+                      .snapshots(),
+                  builder: (context, liveSnap) {
+                    // Collect all live positions for vehicles
+                    final livePositions = <LatLng>[];
+                    if (liveSnap.hasData) {
+                      for (final doc in liveSnap.data!.docs) {
+                        final data = doc.data() as Map<String, dynamic>;
+                        final pos = data['position'];
+                        if (pos != null && pos is GeoPoint) {
+                          livePositions.add(
+                            LatLng(pos.latitude, pos.longitude),
+                          );
+                        }
                       }
                     }
-                  }
 
-                  // Convert selected stops to LatLng
-                  final initialPoints = _selectedStops
-                      .whereType<Map<String, dynamic>>()
-                      .map((stop) {
-                        try {
-                          // Try old format: position as GeoPoint
-                          final pos = stop['position'];
-                          if (pos != null && pos is GeoPoint) {
-                            return LatLng(pos.latitude, pos.longitude);
-                          }
-                          // Try new format: lat and lon as direct fields
-                          final lat = stop['lat'];
-                          final lon = stop['lon'];
-                          if (lat != null && lon != null) {
-                            return LatLng(
-                              (lat as num).toDouble(),
-                              (lon as num).toDouble(),
-                            );
-                          }
-                        } catch (_) {}
-                        return null;
-                      })
-                      .whereType<LatLng>()
-                      .toList();
+                    // Convert selected stops to LatLng
+                    final initialPoints = _selectedStops
+                        .whereType<Map<String, dynamic>>()
+                        .map((stop) {
+                          try {
+                            // Try old format: position as GeoPoint
+                            final pos = stop['position'];
+                            if (pos != null && pos is GeoPoint) {
+                              return LatLng(pos.latitude, pos.longitude);
+                            }
+                            // Try new format: lat and lon as direct fields
+                            final lat = stop['lat'];
+                            final lon = stop['lon'];
+                            if (lat != null && lon != null) {
+                              return LatLng(
+                                (lat as num).toDouble(),
+                                (lon as num).toDouble(),
+                              );
+                            }
+                          } catch (_) {}
+                          return null;
+                        })
+                        .whereType<LatLng>()
+                        .toList();
 
-                  LatLng? mapCenter;
-                  if (_myLocation != null) {
-                    mapCenter = _myLocation;
-                  } else if (initialPoints.isNotEmpty) {
-                    mapCenter = initialPoints.first;
-                  } else {
-                    mapCenter = const LatLng(41.0082, 28.9784);
-                  }
+                    LatLng? mapCenter;
+                    if (_myLocation != null) {
+                      mapCenter = _myLocation;
+                    } else if (initialPoints.isNotEmpty) {
+                      mapCenter = initialPoints.first;
+                    } else {
+                      mapCenter = const LatLng(41.0082, 28.9784);
+                    }
 
-                  return SharedMap(
-                    editable: false,
-                    initialCenter: mapCenter,
-                    initialZoom: 15,
-                    initialPoints: initialPoints,
-                    livePositions: livePositions.isNotEmpty
-                        ? livePositions
-                        : null,
-                  );
-                },
+                    return SharedMap(
+                      editable: false,
+                      initialCenter: mapCenter,
+                      initialZoom: 15,
+                      initialPoints: initialPoints,
+                      livePositions: livePositions.isNotEmpty
+                          ? livePositions
+                          : null,
+                    );
+                  },
+                ),
               ),
-            ),
-          ),
 
-          // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
-          Expanded(
-            flex: 3,
-            child: FutureBuilder<DocumentSnapshot>(
-              future: FirebaseFirestore.instance
-                  .collection('users')
-                  .doc(FirebaseAuth.instance.currentUser!.uid)
-                  .get(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+              // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
+              SizedBox(
+                height: 350,
+                child: FutureBuilder<DocumentSnapshot>(
+                  future: FirebaseFirestore.instance
+                      .collection('users')
+                      .doc(FirebaseAuth.instance.currentUser!.uid)
+                      .get(),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
 
-                if (!snapshot.hasData || !snapshot.data!.exists) {
-                  return const Center(
-                    child: Text('Kullanıcı verisi bulunamadı.'),
-                  );
-                }
+                    if (!snapshot.hasData || !snapshot.data!.exists) {
+                      return const Center(
+                        child: Text('Kullanıcı verisi bulunamadı.'),
+                      );
+                    }
 
-                final data = snapshot.data!.data() as Map<String, dynamic>;
-                final name = data['name'] ?? '';
-                final role = data['role'] ?? 'user';
-                final routeIds = data['routeIds'] as List<dynamic>? ?? [];
+                    final data = snapshot.data!.data() as Map<String, dynamic>;
+                    final name = data['name'] ?? '';
+                    final role = data['role'] ?? 'user';
+                    final routeIds = data['routeIds'] as List<dynamic>? ?? [];
 
-                return Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // User info card
-                      Card(
-                        elevation: 2,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(8.0),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.person, color: Colors.blue),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      name,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14,
-                                      ),
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // User info card
+                          Card(
+                            elevation: 2,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8.0),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.person, color: Colors.blue),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Rol: $role',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    Text(
-                                      'Rol: $role',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.logout),
-                                onPressed: () => _signOut(context),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-
-                      // Routes heading
-                      Text(
-                        'Atanmış Rotalar (${routeIds.length})',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-
-                      // Route list
-                      Expanded(
-                        child: routeIds.isEmpty
-                            ? const Center(
-                                child: Text(
-                                  'Henüz rota atanmamış.',
-                                  style: TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 12,
                                   ),
-                                ),
-                              )
-                            : StreamBuilder<QuerySnapshot>(
-                                stream: _buildUserRoutesStream(
-                                  routeIds.whereType<String>().toList(),
-                                ),
-                                builder: (context, routeSnap) {
-                                  if (routeSnap.connectionState ==
-                                      ConnectionState.waiting) {
-                                    return const Center(
-                                      child: CircularProgressIndicator(),
-                                    );
-                                  }
+                                  IconButton(
+                                    icon: const Icon(Icons.logout),
+                                    onPressed: () => _signOut(context),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Atanmış Rotalar (${routeIds.length})',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Expanded(
+                            child: routeIds.isEmpty
+                                ? const Center(
+                                    child: Text(
+                                      'Henüz rota atanmamış.',
+                                      style: TextStyle(
+                                        color: Colors.grey,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  )
+                                : StreamBuilder<QuerySnapshot>(
+                                    stream: _buildUserRoutesStream(
+                                      routeIds.whereType<String>().toList(),
+                                    ),
+                                    builder: (context, routeSnap) {
+                                      if (routeSnap.connectionState ==
+                                          ConnectionState.waiting) {
+                                        return const Center(
+                                          child: CircularProgressIndicator(),
+                                        );
+                                      }
 
-                                  final routes = routeSnap.data?.docs ?? [];
-                                  routes.sort((a, b) {
-                                    final aData =
-                                        a.data() as Map<String, dynamic>;
-                                    final bData =
-                                        b.data() as Map<String, dynamic>;
-                                    final aCreatedAt =
-                                        aData['createdAt'] as Timestamp?;
-                                    final bCreatedAt =
-                                        bData['createdAt'] as Timestamp?;
-                                    if (aCreatedAt == null &&
-                                        bCreatedAt == null) {
-                                      return 0;
-                                    }
-                                    if (aCreatedAt == null) return 1;
-                                    if (bCreatedAt == null) return -1;
-                                    return bCreatedAt.compareTo(aCreatedAt);
-                                  });
+                                      final routes = routeSnap.data?.docs ?? [];
+                                      routes.sort((a, b) {
+                                        final aData =
+                                            a.data() as Map<String, dynamic>;
+                                        final bData =
+                                            b.data() as Map<String, dynamic>;
+                                        final aCreatedAt =
+                                            aData['createdAt'] as Timestamp?;
+                                        final bCreatedAt =
+                                            bData['createdAt'] as Timestamp?;
+                                        if (aCreatedAt == null &&
+                                            bCreatedAt == null) {
+                                          return 0;
+                                        }
+                                        if (aCreatedAt == null) return 1;
+                                        if (bCreatedAt == null) return -1;
+                                        return bCreatedAt.compareTo(aCreatedAt);
+                                      });
 
-                                  return ListView.builder(
-                                    itemCount: routes.length,
-                                    itemBuilder: (context, index) {
-                                      final routeDoc = routes[index];
-                                      final routeData =
-                                          routeDoc.data()
-                                              as Map<String, dynamic>;
-                                      final routeId = routeDoc.id;
-                                      final name =
-                                          routeData['name'] ?? 'İsimsiz Rota';
-                                      final stopsList =
-                                          routeData['stops'] as List? ?? [];
-                                      final stopsCount = stopsList.length;
-                                      final isSelected =
-                                          _selectedRouteId == routeId;
+                                      return ListView.builder(
+                                        itemCount: routes.length,
+                                        itemBuilder: (context, index) {
+                                          final routeDoc = routes[index];
+                                          final routeData =
+                                              routeDoc.data()
+                                                  as Map<String, dynamic>;
+                                          final routeId = routeDoc.id;
+                                          final routeName =
+                                              routeData['name'] ??
+                                              'İsimsiz Rota';
+                                          final stopsList =
+                                              routeData['stops'] as List? ?? [];
+                                          final stopsCount = stopsList.length;
+                                          final isSelected =
+                                              _selectedRouteId == routeId;
 
-                                      return Card(
-                                        elevation: isSelected ? 4 : 1,
-                                        margin: const EdgeInsets.symmetric(
-                                          vertical: 4.0,
-                                        ),
-                                        color: isSelected
-                                            ? Colors.blue.shade50
-                                            : Colors.white,
-                                        child: ListTile(
-                                          leading: Icon(
-                                            Icons.route,
-                                            color: Colors.blue.shade600,
-                                            size: 18,
-                                          ),
-                                          title: Text(
-                                            name,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
+                                          return Card(
+                                            elevation: isSelected ? 4 : 1,
+                                            margin: const EdgeInsets.symmetric(
+                                              vertical: 4.0,
                                             ),
-                                          ),
-                                          subtitle: Text(
-                                            '$stopsCount durak',
-                                            style: const TextStyle(
-                                              fontSize: 10,
-                                            ),
-                                          ),
-                                          trailing: Icon(
-                                            Icons.arrow_forward_ios,
-                                            size: 12,
-                                            color: Colors.grey.shade400,
-                                          ),
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 8.0,
-                                                vertical: 2.0,
+                                            color: isSelected
+                                                ? Colors.blue.shade50
+                                                : Colors.white,
+                                            child: ListTile(
+                                              leading: Icon(
+                                                Icons.route,
+                                                color: Colors.blue.shade600,
+                                                size: 18,
                                               ),
-                                          onTap: () {
-                                            _selectRoute(routeId, stopsList);
-                                          },
-                                        ),
+                                              title: Text(
+                                                routeName,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                              subtitle: Text(
+                                                '$stopsCount durak',
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                ),
+                                              ),
+                                              trailing: Icon(
+                                                Icons.arrow_forward_ios,
+                                                size: 12,
+                                                color: Colors.grey.shade400,
+                                              ),
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8.0,
+                                                    vertical: 2.0,
+                                                  ),
+                                              onTap: () {
+                                                _selectRoute(
+                                                  routeId,
+                                                  stopsList,
+                                                );
+                                              },
+                                            ),
+                                          );
+                                        },
                                       );
                                     },
-                                  );
-                                },
-                              ),
+                                  ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
