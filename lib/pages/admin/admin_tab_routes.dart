@@ -109,6 +109,51 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
     }
   }
 
+  // Combine selected locations into a list with metadata: Start(Driver) -> Stops(Users) -> End(Station)
+  List<Map<String, dynamic>> get _currentStopsWithIds {
+    final stops = <Map<String, dynamic>>[];
+
+    // 1. Driver (Start)
+    if (_selectedDriverId != null &&
+        _driverLocations.containsKey(_selectedDriverId)) {
+      final loc = _driverLocations[_selectedDriverId]!;
+      stops.add({
+        "id": _selectedDriverId,
+        "type": "driver",
+        "lat": loc.latitude,
+        "lon": loc.longitude,
+      });
+    }
+
+    // 2. Users (Stops)
+    for (var uid in _userNames.keys) {
+      if (_selectedUserIds.contains(uid)) {
+        if (_userLocations.containsKey(uid)) {
+          final loc = _userLocations[uid]!;
+          stops.add({
+            "id": uid,
+            "lat": loc.latitude,
+            "lon": loc.longitude,
+          });
+        }
+      }
+    }
+
+    // 3. Station (End)
+    if (_selectedStationId != null &&
+        _stationLocations.containsKey(_selectedStationId)) {
+      final loc = _stationLocations[_selectedStationId]!;
+      stops.add({
+        "id": _selectedStationId,
+        "type": "station",
+        "lat": loc.latitude,
+        "lon": loc.longitude,
+      });
+    }
+
+    return stops;
+  }
+
   // Combine selected locations into a list: Start(Driver) -> Stops(Users) -> End(Station)
   List<LatLng> get _currentPoints {
     final points = <LatLng>[];
@@ -223,6 +268,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
     
     // Also the stop markers
     final markerPoints = _currentPoints;
+    final stopsWithIds = _currentStopsWithIds;
 
     if (markerPoints.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -255,7 +301,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
           : (_editingRoutePolyline.isNotEmpty 
               ? _editingRoutePolyline.map((p) => {"lat": p.latitude, "lon": p.longitude}).toList()
               : markerPoints.map((p) => {"lat": p.latitude, "lon": p.longitude}).toList()),
-      "stops": markerPoints.map((p) => {"lat": p.latitude, "lon": p.longitude}).toList(),
+      "stops": stopsWithIds,
       "createdAt": FieldValue.serverTimestamp(),
     };
 
