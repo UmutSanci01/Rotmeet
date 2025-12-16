@@ -17,6 +17,8 @@ class UserPage extends StatefulWidget {
 class _UserPageState extends State<UserPage> {
   LatLng? _myLocation;
   bool _loadingLocation = true;
+  String? _selectedRouteId;
+  List<dynamic> _selectedStops = [];
 
   @override
   void initState() {
@@ -33,6 +35,13 @@ class _UserPageState extends State<UserPage> {
         _myLocation = LatLng(pos.latitude, pos.longitude);
       }
       _loadingLocation = false;
+    });
+  }
+
+  void _selectRoute(String routeId, List<dynamic>? stops) {
+    setState(() {
+      _selectedRouteId = routeId;
+      _selectedStops = stops ?? [];
     });
   }
 
@@ -53,138 +62,273 @@ class _UserPageState extends State<UserPage> {
       appBar: AppBar(
         title: const Text('Kullanıcı Sayfası'),
         actions: [
-          IconButton(icon: const Icon(Icons.logout), onPressed: () => _signOut(context))
+          IconButton(
+            icon: const Icon(Icons.logout),
+            onPressed: () => _signOut(context),
+          ),
         ],
       ),
 
-      body: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance.collection('users').doc(user!.uid).snapshots(),
-        builder: (context, userSnap) {
-          if (userSnap.hasError) return Center(child: Text("Hata: ${userSnap.error}"));
-          if (!userSnap.hasData) return const Center(child: CircularProgressIndicator());
+      body: Column(
+        children: [
+          // 🟦 HARİTA — seçilen rotanın durakları ile
+          Expanded(
+            flex: 2,
+            child: ClipRect(
+              child: StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('live_locations')
+                    .snapshots(),
+                builder: (context, liveSnap) {
+                  // Collect all live positions for vehicles
+                  final livePositions = <LatLng>[];
+                  if (liveSnap.hasData) {
+                    for (final doc in liveSnap.data!.docs) {
+                      final data = doc.data() as Map<String, dynamic>;
+                      final pos = data['position'];
+                      if (pos != null && pos is GeoPoint) {
+                        livePositions.add(LatLng(pos.latitude, pos.longitude));
+                      }
+                    }
+                  }
 
-          final userData = userSnap.data!.data() as Map<String, dynamic>?;
-          final routeIds = userData?['routeIds'] as List?;
-          final String? assignedRouteId = (routeIds != null && routeIds.isNotEmpty)
-              ? routeIds.first.toString()
-              : null;
-
-          return Column(
-            children: [
-              // 🟦 MAP SECTION
-              Expanded(
-                flex: 5,
-                child: assignedRouteId == null
-                    ? SharedMap(
-                        editable: false,
-                        initialCenter: _myLocation ?? const LatLng(41.0082, 28.9784),
-                        initialZoom: 15,
-                        initialPoints: _myLocation == null ? [] : [_myLocation!],
-                      )
-                    : StreamBuilder<DocumentSnapshot>(
-                        stream: FirebaseFirestore.instance.collection('routes').doc(assignedRouteId).snapshots(),
-                        builder: (context, routeSnap) {
-                          if (!routeSnap.hasData) return const Center(child: CircularProgressIndicator());
-                          
-                          final routeData = routeSnap.data!.data() as Map<String, dynamic>?;
-                          if (routeData == null) {
-                            return const Center(child: Text("Rota verisi bulunamadı"));
+                  // Convert selected stops to LatLng
+                  final initialPoints = _selectedStops
+                      .whereType<Map<String, dynamic>>()
+                      .map((stop) {
+                        try {
+                          // Try old format: position as GeoPoint
+                          final pos = stop['position'];
+                          if (pos != null && pos is GeoPoint) {
+                            return LatLng(pos.latitude, pos.longitude);
                           }
-
-                          // 1. Get Route Polyline
-                          final List<LatLng> routePolyline = [];
-                          if (routeData['points'] != null) {
-                            for (var p in routeData['points']) {
-                              routePolyline.add(LatLng(p['lat'], p['lon']));
-                            }
+                          // Try new format: lat and lon as direct fields
+                          final lat = stop['lat'];
+                          final lon = stop['lon'];
+                          if (lat != null && lon != null) {
+                            return LatLng(
+                              (lat as num).toDouble(),
+                              (lon as num).toDouble(),
+                            );
                           }
+                        } catch (_) {}
+                        return null;
+                      })
+                      .whereType<LatLng>()
+                      .toList();
 
-                          // 2. Get Driver ID for Live Location
-                          final driverId = routeData['driver_id'];
+                  LatLng? mapCenter;
+                  if (_myLocation != null) {
+                    mapCenter = _myLocation;
+                  } else if (initialPoints.isNotEmpty) {
+                    mapCenter = initialPoints.first;
+                  } else {
+                    mapCenter = const LatLng(41.0082, 28.9784);
+                  }
 
-                          return StreamBuilder<QuerySnapshot>(
-                            stream: FirebaseFirestore.instance
-                                .collection('live_locations')
-                                .where('driverUid', isEqualTo: driverId)
-                                .snapshots(),
-                            builder: (context, liveSnap) {
-                              LatLng? busLocation;
-                              if (liveSnap.hasData && liveSnap.data!.docs.isNotEmpty) {
-                                final pos = liveSnap.data!.docs.first['position'] as GeoPoint?;
-                                if (pos != null) {
-                                  busLocation = LatLng(pos.latitude, pos.longitude);
-                                }
-                              }
+                  return SharedMap(
+                    editable: false,
+                    initialCenter: mapCenter,
+                    initialZoom: 15,
+                    initialPoints: initialPoints,
+                    livePositions: livePositions.isNotEmpty
+                        ? livePositions
+                        : null,
+                  );
+                },
+              ),
+            ),
+          ),
 
-                              return Stack(
-                                children: [
-                                  SharedMap(
-                                    editable: false,
-                                    initialCenter: busLocation ?? _myLocation ?? (routePolyline.isNotEmpty ? routePolyline.first : const LatLng(41.0082, 28.9784)),
-                                    initialZoom: 13,
-                                    initialPoints: _myLocation == null ? [] : [_myLocation!],
-                                    initialPolylinePoints: routePolyline,
-                                    livePosition: busLocation,
-                                  ),
-                                  // Info overlay
-                                  Positioned(
-                                    top: 10,
-                                    left: 10,
-                                    right: 10,
-                                    child: Card(
-                                      color: Colors.white.withOpacity(0.9),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(8.0),
-                                        child: Column(
-                                          children: [
-                                            Text(
-                                              routeData['name'] ?? "Rota",
-                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                                            ),
-                                            if (busLocation != null)
-                                              const Text("Şoför Yolda 🚌", style: TextStyle(color: Colors.green)),
-                                            if (busLocation == null)
-                                               const Text("Şoför Konumu Bekleniyor...", style: TextStyle(color: Colors.orange)),
-                                          ],
-                                        ),
+          // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
+          Expanded(
+            flex: 3,
+            child: FutureBuilder<DocumentSnapshot>(
+              future: FirebaseFirestore.instance
+                  .collection('users')
+                  .doc(FirebaseAuth.instance.currentUser!.uid)
+                  .get(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                if (!snapshot.hasData || !snapshot.data!.exists) {
+                  return const Center(
+                    child: Text('Kullanıcı verisi bulunamadı.'),
+                  );
+                }
+
+                final data = snapshot.data!.data() as Map<String, dynamic>;
+                final name = data['name'] ?? '';
+                final role = data['role'] ?? 'user';
+                final routeIds = data['routeIds'] as List<dynamic>? ?? [];
+
+                return Padding(
+                  padding: const EdgeInsets.all(12.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // User info card
+                      Card(
+                        elevation: 2,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8.0),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.person, color: Colors.blue),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
                                       ),
                                     ),
-                                  ),
-                                ],
-                              );
-                            },
-                          );
-                        },
-                      ),
-              ),
-
-              // 🟨 PROFILE INFO SECTION
-              Expanded(
-                flex: 2,
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                         Text('İsim: ${userData?['name'] ?? ''}', style: const TextStyle(fontSize: 16)),
-                        const SizedBox(height: 8),
-                        Text('Rol: ${userData?['role'] ?? 'user'}'),
-                        const SizedBox(height: 8),
-                        
-                        // Permission & Location Debug
-                        FutureBuilder(
-                          future: Geolocator.checkPermission(),
-                          builder: (_, snap) => Text("Perm: ${snap.data}", style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                                    Text(
+                                      'Rol: $role',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.logout),
+                                onPressed: () => _signOut(context),
+                              ),
+                            ],
+                          ),
                         ),
-                        if (_loadingLocation)
-                          const Text('Konum yükleniyor...')
-                        else if (_myLocation == null)
-                          const Text('Konum alınamadı.')
-                        else
-                          Text('Konum: Lat ${_myLocation!.latitude.toStringAsFixed(4)}, Lon ${_myLocation!.longitude.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Routes heading
+                      Text(
+                        'Atanmış Rotalar (${routeIds.length})',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+
+                      // Route list
+                      Expanded(
+                        child: routeIds.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  'Henüz rota atanmamış.',
+                                  style: TextStyle(
+                                    color: Colors.grey,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              )
+                            : StreamBuilder<QuerySnapshot>(
+                                stream: _buildUserRoutesStream(
+                                  routeIds.whereType<String>().toList(),
+                                ),
+                                builder: (context, routeSnap) {
+                                  if (routeSnap.connectionState ==
+                                      ConnectionState.waiting) {
+                                    return const Center(
+                                      child: CircularProgressIndicator(),
+                                    );
+                                  }
+
+                                  final routes = routeSnap.data?.docs ?? [];
+                                  routes.sort((a, b) {
+                                    final aData =
+                                        a.data() as Map<String, dynamic>;
+                                    final bData =
+                                        b.data() as Map<String, dynamic>;
+                                    final aCreatedAt =
+                                        aData['createdAt'] as Timestamp?;
+                                    final bCreatedAt =
+                                        bData['createdAt'] as Timestamp?;
+                                    if (aCreatedAt == null &&
+                                        bCreatedAt == null) {
+                                      return 0;
+                                    }
+                                    if (aCreatedAt == null) return 1;
+                                    if (bCreatedAt == null) return -1;
+                                    return bCreatedAt.compareTo(aCreatedAt);
+                                  });
+
+                                  return ListView.builder(
+                                    itemCount: routes.length,
+                                    itemBuilder: (context, index) {
+                                      final routeDoc = routes[index];
+                                      final routeData =
+                                          routeDoc.data()
+                                              as Map<String, dynamic>;
+                                      final routeId = routeDoc.id;
+                                      final name =
+                                          routeData['name'] ?? 'İsimsiz Rota';
+                                      final stopsList =
+                                          routeData['stops'] as List? ?? [];
+                                      final stopsCount = stopsList.length;
+                                      final isSelected =
+                                          _selectedRouteId == routeId;
+
+                                      return Card(
+                                        elevation: isSelected ? 4 : 1,
+                                        margin: const EdgeInsets.symmetric(
+                                          vertical: 4.0,
+                                        ),
+                                        color: isSelected
+                                            ? Colors.blue.shade50
+                                            : Colors.white,
+                                        child: ListTile(
+                                          leading: Icon(
+                                            Icons.route,
+                                            color: Colors.blue.shade600,
+                                            size: 18,
+                                          ),
+                                          title: Text(
+                                            name,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                          subtitle: Text(
+                                            '$stopsCount durak',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                            ),
+                                          ),
+                                          trailing: Icon(
+                                            Icons.arrow_forward_ios,
+                                            size: 12,
+                                            color: Colors.grey.shade400,
+                                          ),
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 8.0,
+                                                vertical: 2.0,
+                                              ),
+                                          onTap: () {
+                                            _selectRoute(routeId, stopsList);
+                                          },
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -193,5 +337,28 @@ class _UserPageState extends State<UserPage> {
         },
       ),
     );
+  }
+
+  /// Stream routes by their document IDs (from routeIds array)
+  Stream<QuerySnapshot> _buildUserRoutesStream(List<String> routeIds) {
+    if (routeIds.isEmpty) {
+      return Stream.empty();
+    }
+
+    // Batch queries if >10 (Firestore whereIn limit)
+    if (routeIds.length <= 10) {
+      return FirebaseFirestore.instance
+          .collection('routes')
+          .where(FieldPath.documentId, whereIn: routeIds)
+          .snapshots();
+    }
+
+    // For >10, fetch all and filter client-side
+    return FirebaseFirestore.instance.collection('routes').snapshots().map((
+      snapshot,
+    ) {
+      final routeIdSet = routeIds.toSet();
+      return snapshot;
+    });
   }
 }

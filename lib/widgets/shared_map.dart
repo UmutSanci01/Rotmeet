@@ -35,14 +35,11 @@ class SharedMap extends StatefulWidget {
     this.onTap,
     this.selectedMarker,
   });
-  
 
   @override
   State<SharedMap> createState() => SharedMapState();
 
-  static void addUserMarker(String uid, LatLng latLng) {
-
-  }
+  static void addUserMarker(String uid, LatLng latLng) {}
 }
 
 class SharedMapState extends State<SharedMap> {
@@ -63,9 +60,7 @@ class SharedMapState extends State<SharedMap> {
 
     // if no initial polyline provided but we have >1 points, attempt OSRM
     if (_routePoints.isEmpty && _points.length > 1) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => calculateRoute(),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => calculateRoute());
     }
   }
 
@@ -180,26 +175,28 @@ class SharedMapState extends State<SharedMap> {
     return Column(
       children: [
         Container(
-          height: 180,
-          margin: const EdgeInsets.symmetric(vertical: 8),
+          height: 320,
+          margin: const EdgeInsets.all(0),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey[400]!, width: 2),
+            border: Border.all(color: Colors.grey[300]!, width: 1.5),
           ),
           child: FlutterMap(
             mapController: _mapController,
             options: MapOptions(
               initialCenter: center,
-              initialZoom: widget.initialZoom,
+              initialZoom: 14.0,
+              minZoom: 10.0,
+              maxZoom: 18.0,
               onTap: widget.editable
-                ? (_, latlng) {
-                    if (widget.onTap != null) {
-                      widget.onTap!(latlng); // AdminPage konumu alır
-                    } else {
-                      _addPoint(latlng); // Normal rota çizimi
+                  ? (_, latlng) {
+                      if (widget.onTap != null) {
+                        widget.onTap!(latlng); // AdminPage konumu alır
+                      } else {
+                        _addPoint(latlng); // Normal rota çizimi
+                      }
                     }
-                  }
-                : null,
+                  : null,
               interactionOptions: InteractionOptions(
                 flags: ~InteractiveFlag.doubleTapZoom,
               ),
@@ -232,21 +229,21 @@ class SharedMapState extends State<SharedMap> {
                     ),
                   ],
                 ),
-            if (widget.selectedMarker != null)
-              MarkerLayer(
-                markers: [
-                  Marker(
-                    point: widget.selectedMarker!,
-                    width: 40,
-                    height: 40,
-                    child: const Icon(
-                      Icons.location_pin,
-                      color: Colors.red,
-                      size: 40,
+              if (widget.selectedMarker != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: widget.selectedMarker!,
+                      width: 40,
+                      height: 40,
+                      child: const Icon(
+                        Icons.location_pin,
+                        color: Colors.red,
+                        size: 40,
+                      ),
                     ),
-                  )
-                ],
-              ),
+                  ],
+                ),
 
               // Markers for stops
               MarkerLayer(
