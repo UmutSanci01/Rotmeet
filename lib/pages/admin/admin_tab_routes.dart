@@ -348,13 +348,14 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         // Map Section
         SizedBox(
           height: 300,
-          child: SharedMap(
-            key: _mapKey,
-            editable: true,
-            initialPoints: points, 
-            initialPolylinePoints: _editingRoutePolyline, // Show loaded path
-            onRouteSaved: (pts) {},
-          ),
+            child: SharedMap(
+              key: _mapKey,
+              editable: true,
+              showControls: false,
+              initialPoints: points, 
+              initialPolylinePoints: _editingRoutePolyline, // Show loaded path
+              onRouteSaved: (pts) {},
+            ),
         ),
         
         // Controls Section

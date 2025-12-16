@@ -327,16 +327,16 @@ class _UserPageState extends State<UserPage> {
                                   );
                                 },
                               ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    );
+                },
               ),
-            ],
-          );
-        },
-      ),
-    );
+            ),
+          ],
+        ),
+      );
   }
 
   /// Stream routes by their document IDs (from routeIds array)
