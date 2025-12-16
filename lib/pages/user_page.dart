@@ -57,63 +57,140 @@ class _UserPageState extends State<UserPage> {
         ],
       ),
 
-      body: Column(
-        children: [
-          // 🟦 HARİTA — sabit, sadece initialPoints ile marker ekleniyor
-          SharedMap(
-            editable: false,
-            initialCenter: _myLocation ?? const LatLng(41.0082, 28.9784),
-            initialZoom: 15,
-            initialPoints: _myLocation == null ? [] : [_myLocation!],
-          ),
+      body: StreamBuilder<DocumentSnapshot>(
+        stream: FirebaseFirestore.instance.collection('users').doc(user!.uid).snapshots(),
+        builder: (context, userSnap) {
+          if (userSnap.hasError) return Center(child: Text("Hata: ${userSnap.error}"));
+          if (!userSnap.hasData) return const Center(child: CircularProgressIndicator());
 
-          Expanded(
-            child: FutureBuilder<DocumentSnapshot>(
-              future: FirebaseFirestore.instance.collection('users').doc(user!.uid).get(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+          final userData = userSnap.data!.data() as Map<String, dynamic>?;
+          final routeIds = userData?['routeIds'] as List?;
+          final String? assignedRouteId = (routeIds != null && routeIds.isNotEmpty)
+              ? routeIds.first.toString()
+              : null;
 
-                if (!snapshot.hasData || !snapshot.data!.exists) {
-                  return const Center(child: Text('Kullanıcı verisi bulunamadı.'));
-                }
+          return Column(
+            children: [
+              // 🟦 MAP SECTION
+              Expanded(
+                flex: 5,
+                child: assignedRouteId == null
+                    ? SharedMap(
+                        editable: false,
+                        initialCenter: _myLocation ?? const LatLng(41.0082, 28.9784),
+                        initialZoom: 15,
+                        initialPoints: _myLocation == null ? [] : [_myLocation!],
+                      )
+                    : StreamBuilder<DocumentSnapshot>(
+                        stream: FirebaseFirestore.instance.collection('routes').doc(assignedRouteId).snapshots(),
+                        builder: (context, routeSnap) {
+                          if (!routeSnap.hasData) return const Center(child: CircularProgressIndicator());
+                          
+                          final routeData = routeSnap.data!.data() as Map<String, dynamic>?;
+                          if (routeData == null) {
+                            return const Center(child: Text("Rota verisi bulunamadı"));
+                          }
 
-                final data = snapshot.data!.data() as Map<String, dynamic>;
-                final name = data['name'] ?? '';
-                final role = data['role'] ?? 'user';
+                          // 1. Get Route Polyline
+                          final List<LatLng> routePolyline = [];
+                          if (routeData['points'] != null) {
+                            for (var p in routeData['points']) {
+                              routePolyline.add(LatLng(p['lat'], p['lon']));
+                            }
+                          }
 
-                return Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('İsim: $name'),
-                      const SizedBox(height: 8),
-                      Text('Rol: $role'),
+                          // 2. Get Driver ID for Live Location
+                          final driverId = routeData['driver_id'];
 
-                      // 🔹 Permission text
-                      FutureBuilder(
-                        future: Geolocator.checkPermission(),
-                        builder: (_, snap) {
-                          return Text("Perm: ${snap.data}");
+                          return StreamBuilder<QuerySnapshot>(
+                            stream: FirebaseFirestore.instance
+                                .collection('live_locations')
+                                .where('driverUid', isEqualTo: driverId)
+                                .snapshots(),
+                            builder: (context, liveSnap) {
+                              LatLng? busLocation;
+                              if (liveSnap.hasData && liveSnap.data!.docs.isNotEmpty) {
+                                final pos = liveSnap.data!.docs.first['position'] as GeoPoint?;
+                                if (pos != null) {
+                                  busLocation = LatLng(pos.latitude, pos.longitude);
+                                }
+                              }
+
+                              return Stack(
+                                children: [
+                                  SharedMap(
+                                    editable: false,
+                                    initialCenter: busLocation ?? _myLocation ?? (routePolyline.isNotEmpty ? routePolyline.first : const LatLng(41.0082, 28.9784)),
+                                    initialZoom: 13,
+                                    initialPoints: _myLocation == null ? [] : [_myLocation!],
+                                    initialPolylinePoints: routePolyline,
+                                    livePosition: busLocation,
+                                  ),
+                                  // Info overlay
+                                  Positioned(
+                                    top: 10,
+                                    left: 10,
+                                    right: 10,
+                                    child: Card(
+                                      color: Colors.white.withOpacity(0.9),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(8.0),
+                                        child: Column(
+                                          children: [
+                                            Text(
+                                              routeData['name'] ?? "Rota",
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                            ),
+                                            if (busLocation != null)
+                                              const Text("Şoför Yolda 🚌", style: TextStyle(color: Colors.green)),
+                                            if (busLocation == null)
+                                               const Text("Şoför Konumu Bekleniyor...", style: TextStyle(color: Colors.orange)),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          );
                         },
                       ),
+              ),
 
-                      // 🔹 Konum texti
-                      if (_loadingLocation)
-                        const Text('Konum yükleniyor...')
-                      else if (_myLocation == null)
-                        const Text('Konum alınamadı.')
-                      else
-                        Text('Konum: Lat ${_myLocation!.latitude}, Lon ${_myLocation!.longitude}'),
-                    ],
+              // 🟨 PROFILE INFO SECTION
+              Expanded(
+                flex: 2,
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                         Text('İsim: ${userData?['name'] ?? ''}', style: const TextStyle(fontSize: 16)),
+                        const SizedBox(height: 8),
+                        Text('Rol: ${userData?['role'] ?? 'user'}'),
+                        const SizedBox(height: 8),
+                        
+                        // Permission & Location Debug
+                        FutureBuilder(
+                          future: Geolocator.checkPermission(),
+                          builder: (_, snap) => Text("Perm: ${snap.data}", style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                        ),
+                        if (_loadingLocation)
+                          const Text('Konum yükleniyor...')
+                        else if (_myLocation == null)
+                          const Text('Konum alınamadı.')
+                        else
+                          Text('Konum: Lat ${_myLocation!.latitude.toStringAsFixed(4)}, Lon ${_myLocation!.longitude.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                      ],
+                    ),
                   ),
-                );
-              },
-            ),
-          ),
-        ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

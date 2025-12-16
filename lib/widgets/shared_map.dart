@@ -50,6 +50,9 @@ class SharedMapState extends State<SharedMap> {
   List<LatLng> _points = [];
   List<LatLng> _routePoints = []; // points interpolated along roads (OSRM)
 
+  List<LatLng> get routePoints => _routePoints;
+
+
   @override
   void initState() {
     super.initState();
