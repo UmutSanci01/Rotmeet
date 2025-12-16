@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart'; // for listEquals
 import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 // optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
 // import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
@@ -21,6 +22,7 @@ class SharedMap extends StatefulWidget {
   final double initialZoom;
   final void Function(LatLng point)? onTap;
   final LatLng? selectedMarker;
+  final bool showControls;
 
   const SharedMap({
     super.key,
@@ -34,6 +36,7 @@ class SharedMap extends StatefulWidget {
     this.initialPolylinePoints,
     this.onTap,
     this.selectedMarker,
+    this.showControls = true,
   });
 
   @override
@@ -69,9 +72,10 @@ class SharedMapState extends State<SharedMap> {
     super.didUpdateWidget(oldWidget);
     // If parent passes new points, update internal points list so markers refresh
     final newPoints = widget.initialPoints ?? [];
-    if (newPoints != oldWidget.initialPoints) {
+    // Use listEquals to avoid resetting if the content is the same
+    if (!listEquals(newPoints, oldWidget.initialPoints)) {
       setState(() {
-        _points = newPoints;
+        _points = List.from(newPoints);
       });
       // when points change, try to fetch a road-following route
       if (_points.length > 1) {
@@ -174,133 +178,181 @@ class SharedMapState extends State<SharedMap> {
 
     return Column(
       children: [
-        Container(
-          height: 320,
-          margin: const EdgeInsets.all(0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey[300]!, width: 1.5),
-          ),
-          child: FlutterMap(
-            mapController: _mapController,
-            options: MapOptions(
-              initialCenter: center,
-              initialZoom: 14.0,
-              minZoom: 10.0,
-              maxZoom: 18.0,
-              onTap: widget.editable
-                  ? (_, latlng) {
-                      if (widget.onTap != null) {
-                        widget.onTap!(latlng); // AdminPage konumu alır
-                      } else {
-                        _addPoint(latlng); // Normal rota çizimi
-                      }
-                    }
-                  : null,
-              interactionOptions: InteractionOptions(
-                flags: ~InteractiveFlag.doubleTapZoom,
-              ),
+        Expanded(
+          child: Container(
+            margin: const EdgeInsets.all(0),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey[300]!, width: 1.5),
             ),
-            children: [
-              TileLayer(
-                tileProvider: CancellableNetworkTileProvider(),
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.example.rotmeet',
-              ),
-              // If we've fetched a road-following route, draw it. Otherwise
-              // draw a straight polyline between the points (useful in edit mode).
-              if (_routePoints.isNotEmpty)
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: _routePoints,
-                      color: Colors.blueAccent,
-                      strokeWidth: 4.0,
-                    ),
-                  ],
-                )
-              else if (_points.length > 1)
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: _points,
-                      color: Colors.blue.withOpacity(0.7),
-                      strokeWidth: 2.5,
-                    ),
-                  ],
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: center,
+                  initialZoom: 14.0,
+                  minZoom: 10.0,
+                  maxZoom: 18.0,
+                  onTap: widget.editable
+                      ? (_, latlng) {
+                          if (widget.onTap != null) {
+                            widget.onTap!(latlng); // AdminPage konumu alır
+                          } else {
+                            _addPoint(latlng); // Normal rota çizimi
+                          }
+                        }
+                      : null,
+                  interactionOptions: InteractionOptions(
+                    flags: ~InteractiveFlag.doubleTapZoom,
+                  ),
                 ),
-              if (widget.selectedMarker != null)
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: widget.selectedMarker!,
-                      width: 40,
-                      height: 40,
-                      child: const Icon(
-                        Icons.location_pin,
-                        color: Colors.red,
-                        size: 40,
-                      ),
+                children: [
+                  TileLayer(
+                    tileProvider: CancellableNetworkTileProvider(),
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.example.rotmeet',
+                  ),
+                  // If we've fetched a road-following route, draw it. Otherwise
+                  // draw a straight polyline between the points (useful in edit mode).
+                  if (_routePoints.isNotEmpty)
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: _routePoints,
+                          color: Colors.blueAccent,
+                          strokeWidth: 4.0,
+                        ),
+                      ],
+                    )
+                  else if (_points.length > 1)
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: _points,
+                          color: Colors.blue.withOpacity(0.7),
+                          strokeWidth: 2.5,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  if (widget.selectedMarker != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: widget.selectedMarker!,
+                          width: 40,
+                          height: 40,
+                          child: const Icon(
+                            Icons.location_pin,
+                            color: Colors.red,
+                            size: 40,
+                          ),
+                        ),
+                      ],
+                    ),
 
-              // Markers for stops
-              MarkerLayer(
-                markers: [
-                  for (int i = 0; i < _points.length; i++)
-                    Marker(
-                      point: _points[i],
-                      width: 60,
-                      height: 60,
-                      child: GestureDetector(
-                        onLongPress: widget.editable
-                            ? () {
-                                setState(() => _points.removeAt(i));
-                              }
-                            : null,
-                        child: Column(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.blue,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${i + 1}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
+                  // Markers for stops
+                  MarkerLayer(
+                    markers: [
+                      for (int i = 0; i < _points.length; i++)
+                        Marker(
+                          point: _points[i],
+                          width: 60,
+                          height: 60,
+                          child: GestureDetector(
+                            onLongPress: widget.editable
+                                ? () {
+                                    setState(() => _points.removeAt(i));
+                                  }
+                                : null,
+                            child: Column(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: i == 0
+                                        ? Colors.green
+                                        : (i == _points.length - 1 &&
+                                                _points.length > 1)
+                                            ? Colors.red
+                                            : Colors.purple,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    i == 0
+                                        ? 'Başlangıç'
+                                        : (i == _points.length - 1 &&
+                                                _points.length > 1)
+                                            ? 'Bitiş'
+                                            : '${i}', // Intermediate index
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  i == 0
+                                      ? Icons.play_circle_filled
+                                      : (i == _points.length - 1 &&
+                                              _points.length > 1)
+                                          ? Icons.flag
+                                          : Icons.location_on,
+                                  color: i == 0
+                                      ? Colors.green
+                                      : (i == _points.length - 1 &&
+                                              _points.length > 1)
+                                          ? Colors.red
+                                          : Colors.orange,
+                                  size: 30,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+
+                  // live vehicle markers: prefer `livePositions` (multiple),
+                  // otherwise fall back to single `livePosition`.
+                  if ((widget.livePositions?.isNotEmpty ?? false))
+                    MarkerLayer(
+                      markers: widget.livePositions!
+                          .map(
+                            (p) => Marker(
+                              point: p,
+                              width: 44,
+                              height: 44,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.black,
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(color: Colors.black26, blurRadius: 4),
+                                  ],
+                                ),
+                                padding: const EdgeInsets.all(6),
+                                child: const Icon(
+                                  Icons.directions_car,
+                                  color: Colors.yellow,
+                                  size: 16,
                                 ),
                               ),
                             ),
-                            const Icon(
-                              Icons.location_on,
-                              color: Colors.red,
-                              size: 24,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-
-              // live vehicle markers: prefer `livePositions` (multiple),
-              // otherwise fall back to single `livePosition`.
-              if ((widget.livePositions?.isNotEmpty ?? false))
-                MarkerLayer(
-                  markers: widget.livePositions!
-                      .map(
-                        (p) => Marker(
-                          point: p,
-                          width: 44,
-                          height: 44,
+                          )
+                          .toList(),
+                    )
+                  else if (widget.livePosition != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: widget.livePosition!,
+                          width: 48,
+                          height: 48,
                           child: Container(
                             decoration: BoxDecoration(
                               color: Colors.black,
@@ -313,42 +365,18 @@ class SharedMapState extends State<SharedMap> {
                             child: const Icon(
                               Icons.directions_car,
                               color: Colors.yellow,
-                              size: 16,
+                              size: 18,
                             ),
                           ),
                         ),
-                      )
-                      .toList(),
-                )
-              else if (widget.livePosition != null)
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: widget.livePosition!,
-                      width: 48,
-                      height: 48,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(color: Colors.black26, blurRadius: 4),
-                          ],
-                        ),
-                        padding: const EdgeInsets.all(6),
-                        child: const Icon(
-                          Icons.directions_car,
-                          color: Colors.yellow,
-                          size: 18,
-                        ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
-        if (widget.editable)
+        if (widget.editable && widget.showControls)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
             child: Row(
