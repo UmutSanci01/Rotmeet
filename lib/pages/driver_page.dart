@@ -122,7 +122,9 @@ class _DriverPageState extends State<DriverPage> {
   }
 
   void _startRouteAnimation() async {
-    if (_isAnimating || _selectedStops.length < 2) return;
+    if (_isAnimating || _selectedStops.length < 2 || _selectedRouteId == null) {
+      return;
+    }
     await _prepareAnimPath();
     if (_animPath.length < 2) return;
 
@@ -142,6 +144,7 @@ class _DriverPageState extends State<DriverPage> {
           .doc(_uid)
           .set({
             'driverUid': _uid,
+            'routeId': _selectedRouteId,
             'position': GeoPoint(
               _animPath.first.latitude,
               _animPath.first.longitude,
@@ -210,6 +213,7 @@ class _DriverPageState extends State<DriverPage> {
               .collection('live_locations')
               .doc(_uid)
               .update({
+                'routeId': _selectedRouteId,
                 'position': GeoPoint(
                   _animatingPos!.latitude,
                   _animatingPos!.longitude,
