@@ -80,11 +80,13 @@ class _UserPageState extends State<UserPage> {
                     .collection('live_locations')
                     .snapshots(),
                 builder: (context, liveSnap) {
-                  // Collect all live positions for vehicles
+                  // Collect live position only for the currently selected route
                   final livePositions = <LatLng>[];
-                  if (liveSnap.hasData) {
+                  final selectedRoute = _selectedRouteId;
+                  if (selectedRoute != null && liveSnap.hasData) {
                     for (final doc in liveSnap.data!.docs) {
                       final data = doc.data() as Map<String, dynamic>;
+                      if (data['routeId'] != selectedRoute) continue;
                       final pos = data['position'];
                       if (pos != null && pos is GeoPoint) {
                         livePositions.add(LatLng(pos.latitude, pos.longitude));
@@ -327,16 +329,16 @@ class _UserPageState extends State<UserPage> {
                                   );
                                 },
                               ),
-                          ),
-                        ],
                       ),
-                    );
-                },
-              ),
+                    ],
+                  ),
+                );
+              },
             ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
   }
 
   /// Stream routes by their document IDs (from routeIds array)
