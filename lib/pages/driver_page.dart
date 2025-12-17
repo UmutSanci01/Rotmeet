@@ -33,6 +33,7 @@ class _DriverPageState extends State<DriverPage> {
   int _animIndex = 0;
   List<LatLng> _animPath = const [];
   int _pauseTicks = 0;
+  int _firebaseUpdateCounter = 0; // Only update Firebase every N ticks
 
   @override
   void dispose() {
@@ -134,6 +135,23 @@ class _DriverPageState extends State<DriverPage> {
     // push initial position to map immediately
     _liveVehiclePos.value = _animPath.first;
 
+    // Create/update live_locations document in Firestore
+    try {
+      await FirebaseFirestore.instance
+          .collection('live_locations')
+          .doc(_uid)
+          .set({
+            'driverUid': _uid,
+            'position': GeoPoint(
+              _animPath.first.latitude,
+              _animPath.first.longitude,
+            ),
+            'timestamp': FieldValue.serverTimestamp(),
+          });
+    } catch (e) {
+      debugPrint('[DriverPage] Failed to create live_locations: $e');
+    }
+
     final distance = const Distance();
     // Movement update interval and speed tuning (faster)
     const tick = Duration(milliseconds: 400);
@@ -182,6 +200,26 @@ class _DriverPageState extends State<DriverPage> {
 
       // Update map live marker without rebuilding rest of the page
       _liveVehiclePos.value = _animatingPos;
+
+      // Update Firestore live_locations with current position (every 5 ticks = ~2 seconds)
+      _firebaseUpdateCounter++;
+      if (_animatingPos != null && _firebaseUpdateCounter >= 5) {
+        _firebaseUpdateCounter = 0;
+        try {
+          FirebaseFirestore.instance
+              .collection('live_locations')
+              .doc(_uid)
+              .update({
+                'position': GeoPoint(
+                  _animatingPos!.latitude,
+                  _animatingPos!.longitude,
+                ),
+                'timestamp': FieldValue.serverTimestamp(),
+              });
+        } catch (e) {
+          debugPrint('[DriverPage] Failed to update live_locations: $e');
+        }
+      }
     });
   }
 
@@ -194,6 +232,17 @@ class _DriverPageState extends State<DriverPage> {
       _animIndex = 0;
       _animPath = const [];
     });
+    _firebaseUpdateCounter = 0;
+
+    // Remove live_locations document when animation stops
+    try {
+      FirebaseFirestore.instance
+          .collection('live_locations')
+          .doc(_uid)
+          .delete();
+    } catch (e) {
+      debugPrint('[DriverPage] Failed to delete live_locations: $e');
+    }
   }
 
   @override
