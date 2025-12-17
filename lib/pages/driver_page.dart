@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../widgets/shared_map.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -15,6 +16,42 @@ class DriverPage extends StatefulWidget {
 class _DriverPageState extends State<DriverPage> {
   String? _selectedRouteId;
   List<dynamic> _selectedStops = [];
+  final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
+
+  // Cache user/streams to avoid unnecessary rebuild flicker
+  late final String _uid;
+  late final Future<DocumentSnapshot> _userDocFuture;
+  late final Stream<QuerySnapshot> _routesStream;
+
+  // Live vehicle position propagated to map without rebuilding whole page
+  final ValueNotifier<LatLng?> _liveVehiclePos = ValueNotifier<LatLng?>(null);
+
+  // Animation state
+  bool _isAnimating = false;
+  LatLng? _animatingPos;
+  Timer? _animTimer;
+  int _animIndex = 0;
+  List<LatLng> _animPath = const [];
+  int _pauseTicks = 0;
+
+  @override
+  void dispose() {
+    _animTimer?.cancel();
+    _liveVehiclePos.dispose();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final user = FirebaseAuth.instance.currentUser;
+    _uid = user?.uid ?? '';
+    _userDocFuture = FirebaseFirestore.instance
+        .collection('users')
+        .doc(_uid)
+        .get();
+    _routesStream = FirebaseFirestore.instance.collection('routes').snapshots();
+  }
 
   Future<void> _signOut(BuildContext context) async {
     await FirebaseAuth.instance.signOut();
@@ -35,12 +72,132 @@ class _DriverPageState extends State<DriverPage> {
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
+      // Reset any running animation when a new route is selected
+      _stopRouteAnimation();
+    });
+  }
+
+  // Convert Firestore stop objects to LatLngs (supports GeoPoint or lat/lon fields)
+  List<LatLng> _stopsToLatLngs(List<dynamic> stops) {
+    return stops
+        .whereType<Map<String, dynamic>>()
+        .map((stop) {
+          try {
+            final pos = stop['position'];
+            if (pos != null && pos is GeoPoint) {
+              return LatLng(pos.latitude, pos.longitude);
+            }
+            final lat = stop['lat'];
+            final lon = stop['lon'];
+            if (lat != null && lon != null) {
+              return LatLng((lat as num).toDouble(), (lon as num).toDouble());
+            }
+          } catch (_) {}
+          return null;
+        })
+        .whereType<LatLng>()
+        .toList();
+  }
+
+  Future<void> _prepareAnimPath() async {
+    // Prefer the polyline from the map (road-following via OSRM)
+    final mapState = _mapKey.currentState;
+    if (mapState == null) {
+      _animPath = _stopsToLatLngs(_selectedStops);
+      return;
+    }
+    // Ensure map has calculated a route based on current points
+    if (mapState.routePoints.isEmpty) {
+      try {
+        await mapState.calculateRoute();
+      } catch (_) {}
+    }
+    if (mapState.routePoints.isNotEmpty) {
+      _animPath = List<LatLng>.from(mapState.routePoints);
+    } else {
+      // Fallback to straight segments stop-to-stop
+      _animPath = _stopsToLatLngs(_selectedStops);
+    }
+  }
+
+  void _startRouteAnimation() async {
+    if (_isAnimating || _selectedStops.length < 2) return;
+    await _prepareAnimPath();
+    if (_animPath.length < 2) return;
+
+    _animIndex = 0;
+    setState(() {
+      _isAnimating = true;
+      _animatingPos = _animPath.first;
+      _pauseTicks = 0;
+    });
+    // push initial position to map immediately
+    _liveVehiclePos.value = _animPath.first;
+
+    final distance = const Distance();
+    // Movement update interval and speed tuning (faster)
+    const tick = Duration(milliseconds: 400);
+    const metersPerTick = 55.0; // previously 45.0
+
+    _animTimer?.cancel();
+    _animTimer = Timer.periodic(tick, (t) async {
+      if (_animIndex >= _animPath.length - 1) {
+        // Arrived at end
+        _stopRouteAnimation();
+        return;
+      }
+
+      // If paused at a stop, count down ticks without moving
+      if (_pauseTicks > 0) {
+        _pauseTicks -= 1;
+        // no full rebuild; map listens via ValueNotifier
+        return;
+      }
+
+      final from = _animatingPos ?? _animPath[_animIndex];
+      final to = _animPath[_animIndex + 1];
+      final d = distance(from, to);
+      if (d <= metersPerTick) {
+        // Snap to next point
+        _animIndex += 1;
+        _animatingPos = to;
+      } else {
+        // Move towards next point by linear interpolation
+        final frac = metersPerTick / d;
+        final lat = from.latitude + (to.latitude - from.latitude) * frac;
+        final lon = from.longitude + (to.longitude - from.longitude) * frac;
+        _animatingPos = LatLng(lat, lon);
+      }
+
+      // If we're near a stop, simulate a brief dwell (even shorter)
+      final stops = _stopsToLatLngs(_selectedStops);
+      for (final s in stops) {
+        if (distance(_animatingPos!, s) < 25) {
+          // within 25m
+          // Pause briefly (reduced further)
+          _pauseTicks = 1;
+          break;
+        }
+      }
+
+      // Update map live marker without rebuilding rest of the page
+      _liveVehiclePos.value = _animatingPos;
+    });
+  }
+
+  void _stopRouteAnimation() {
+    _animTimer?.cancel();
+    _animTimer = null;
+    setState(() {
+      _isAnimating = false;
+      _animatingPos = null;
+      _animIndex = 0;
+      _animPath = const [];
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Sürücü Sayfası'),
@@ -70,7 +227,7 @@ class _DriverPageState extends State<DriverPage> {
               child: StreamBuilder<QuerySnapshot>(
                 stream: FirebaseFirestore.instance
                     .collection('live_locations')
-                    .where('driverUid', isEqualTo: user!.uid)
+                    .where('driverUid', isEqualTo: _uid)
                     .snapshots(),
                 builder: (context, liveSnap) {
                   LatLng? livePos;
@@ -123,10 +280,22 @@ class _DriverPageState extends State<DriverPage> {
                     computedCenter = null;
                   }
 
-                  return SharedMap(
-                    initialPoints: initialPoints,
-                    initialCenter: computedCenter,
-                    livePosition: livePos,
+                  // If we are not animating, push Firestore live position
+                  if (!_isAnimating) {
+                    _liveVehiclePos.value = livePos;
+                  }
+
+                  return ValueListenableBuilder<LatLng?>(
+                    valueListenable: _liveVehiclePos,
+                    builder: (_, currentPos, __) {
+                      return SharedMap(
+                        key: _mapKey,
+                        initialPoints: initialPoints,
+                        // Avoid recentering during animation to prevent flicker
+                        initialCenter: _isAnimating ? null : computedCenter,
+                        livePosition: currentPos,
+                      );
+                    },
                   );
                 },
               ),
@@ -134,10 +303,7 @@ class _DriverPageState extends State<DriverPage> {
             Expanded(
               flex: 2,
               child: FutureBuilder<DocumentSnapshot>(
-                future: FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(user.uid)
-                    .get(),
+                future: _userDocFuture,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());
@@ -159,6 +325,33 @@ class _DriverPageState extends State<DriverPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (_selectedStops.length >= 2)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: _isAnimating
+                                      ? _stopRouteAnimation
+                                      : _startRouteAnimation,
+                                  icon: Icon(
+                                    _isAnimating
+                                        ? Icons.stop_circle
+                                        : Icons.play_circle_fill,
+                                  ),
+                                  label: Text(
+                                    _isAnimating ? 'Durdur' : 'Rota Başlat',
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _isAnimating
+                                        ? Colors.redAccent
+                                        : Colors.green,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (_selectedStops.length >= 2)
+                          const SizedBox(height: 8),
                         Card(
                           elevation: 4,
                           shape: RoundedRectangleBorder(
@@ -195,10 +388,7 @@ class _DriverPageState extends State<DriverPage> {
                         const SizedBox(height: 8),
                         Expanded(
                           child: StreamBuilder<QuerySnapshot>(
-                            stream: _buildRoutesStream(
-                              user.uid,
-                              data['routeIds'] as List<dynamic>?,
-                            ),
+                            stream: _routesStream,
                             builder: (context, routeSnap) {
                               if (routeSnap.connectionState ==
                                   ConnectionState.waiting) {
@@ -235,7 +425,7 @@ class _DriverPageState extends State<DriverPage> {
                                         doc.data() as Map<String, dynamic>;
                                     final driverId =
                                         docData['driver_id'] as String?;
-                                    final isDriver = driverId == user.uid;
+                                    final isDriver = driverId == _uid;
                                     final isInRouteIds = routeIdSet.contains(
                                       doc.id,
                                     );
