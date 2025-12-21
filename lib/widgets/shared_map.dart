@@ -37,7 +37,16 @@ class SharedMap extends StatefulWidget {
     this.onTap,
     this.selectedMarker,
     this.showControls = true,
+    this.hideMapTiles = false,
+    this.pointLabels,
+    this.markerBuilder,
   });
+
+  final bool hideMapTiles;
+  final List<String>? pointLabels;
+  /// Custom builder for markers. If provided, overrides default marker rendering.
+  /// Returns the widget to be displayed inside the Marker.
+  final Widget Function(BuildContext context, int index, LatLng point)? markerBuilder;
 
   @override
   State<SharedMap> createState() => SharedMapState();
@@ -208,11 +217,12 @@ class SharedMapState extends State<SharedMap> {
                   ),
                 ),
                 children: [
-                  TileLayer(
-                    tileProvider: CancellableNetworkTileProvider(),
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.example.rotmeet',
-                  ),
+                  if (!widget.hideMapTiles)
+                    TileLayer(
+                      tileProvider: CancellableNetworkTileProvider(),
+                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.example.rotmeet',
+                    ),
                   // If we've fetched a road-following route, draw it. Otherwise
                   // draw a straight polyline between the points (useful in edit mode).
                   if (_routePoints.isNotEmpty)
@@ -265,53 +275,59 @@ class SharedMapState extends State<SharedMap> {
                                     setState(() => _points.removeAt(i));
                                   }
                                 : null,
-                            child: Column(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
+                            child: widget.markerBuilder != null
+                                ? widget.markerBuilder!(context, i, _points[i])
+                                : Column(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: i == 0
+                                              ? Colors.green
+                                              : (i == _points.length - 1 &&
+                                                      _points.length > 1)
+                                                  ? Colors.red
+                                                  : Colors.purple,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          (widget.pointLabels != null && i < widget.pointLabels!.length)
+                                              ? widget.pointLabels![i]
+                                              : (i == 0
+                                                  ? 'Başlangıç'
+                                                  : (i == _points.length - 1 &&
+                                                          _points.length > 1)
+                                                      ? 'Bitiş'
+                                                      : '${i}'), 
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      Icon(
+                                        (widget.pointLabels != null && i < widget.pointLabels!.length)
+                                            ? Icons.location_on
+                                            : (i == 0
+                                                ? Icons.play_circle_filled
+                                                : (i == _points.length - 1 &&
+                                                        _points.length > 1)
+                                                    ? Icons.flag
+                                                    : Icons.location_on),
+                                        color: i == 0
+                                            ? Colors.green
+                                            : (i == _points.length - 1 &&
+                                                    _points.length > 1)
+                                                ? Colors.red
+                                                : Colors.orange,
+                                        size: 30,
+                                      ),
+                                    ],
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: i == 0
-                                        ? Colors.green
-                                        : (i == _points.length - 1 &&
-                                                _points.length > 1)
-                                            ? Colors.red
-                                            : Colors.purple,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    i == 0
-                                        ? 'Başlangıç'
-                                        : (i == _points.length - 1 &&
-                                                _points.length > 1)
-                                            ? 'Bitiş'
-                                            : '${i}', // Intermediate index
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                                Icon(
-                                  i == 0
-                                      ? Icons.play_circle_filled
-                                      : (i == _points.length - 1 &&
-                                              _points.length > 1)
-                                          ? Icons.flag
-                                          : Icons.location_on,
-                                  color: i == 0
-                                      ? Colors.green
-                                      : (i == _points.length - 1 &&
-                                              _points.length > 1)
-                                          ? Colors.red
-                                          : Colors.orange,
-                                  size: 30,
-                                ),
-                              ],
-                            ),
                           ),
                         ),
                     ],
