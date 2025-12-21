@@ -96,7 +96,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       _pushMapState(); 
     });
 
-    // 3. Update Markers & Clear Polyline
+    // 3. Update Markers & Labels & Clear Polyline
     widget.mapController.setMarkers?.call(markers);
     widget.mapController.setPolyline?.call([]); // Clear route lines from other tab
   }
@@ -147,6 +147,12 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
         if (locData != null && locData['lat'] != null) {
           setState(() {
             _selectedLocation = LatLng(locData['lat'], locData['lon']);
+          });
+          
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+             if (mounted && _selectedLocation != null) {
+                widget.mapController.fitBounds?.call([_selectedLocation!]);
+             }
           });
         }
       } else {

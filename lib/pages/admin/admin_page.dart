@@ -25,6 +25,7 @@ class _AdminPageState extends State<AdminPage>
   // Map State
   List<LatLng> _markers = [];
   List<LatLng> _polyline = [];
+  List<String> _pointLabels = [];
   Function(LatLng)? _onMapTap;
 
   @override
@@ -47,6 +48,12 @@ class _AdminPageState extends State<AdminPage>
     };
     _mapParamsController.getRoutePolyline = () {
       return _mapKey.currentState?.routePoints ?? [];
+    };
+    _mapParamsController.setPointLabels = (labels) {
+      if (mounted) setState(() => _pointLabels = labels);
+    };
+    _mapParamsController.fitBounds = (points) {
+      _mapKey.currentState?.fitBounds(points);
     };
   }
   
@@ -90,9 +97,12 @@ class _AdminPageState extends State<AdminPage>
             child: SharedMap(
               key: _mapKey,
               editable: true,
+              initialCenter: const LatLng(41.0082, 28.9784),
               showControls: false,
               initialPoints: _markers,
               initialPolylinePoints: _polyline,
+              pointLabels: _pointLabels,
+              autoCenter: false, // Don't auto-move on update. Let controller do explicit fits.
               onTap: _onMapTap,
             ),
           ),

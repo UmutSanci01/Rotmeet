@@ -4,6 +4,8 @@ class AdminMapController {
   Function(List<LatLng> markers)? setMarkers;
   Function(List<LatLng> polyline)? setPolyline;
   Function(Function(LatLng) onTap)? setOnTap;
+  Function(List<LatLng> points)? fitBounds;
+  Function(List<String> labels)? setPointLabels;
   Future<void> Function()? calculateRoute;
   List<LatLng> Function()? getRoutePolyline;
 }

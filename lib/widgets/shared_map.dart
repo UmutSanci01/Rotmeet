@@ -40,7 +40,10 @@ class SharedMap extends StatefulWidget {
     this.hideMapTiles = false,
     this.pointLabels,
     this.markerBuilder,
+    this.autoCenter = true,
   });
+
+  final bool autoCenter;
 
   final bool hideMapTiles;
   final List<String>? pointLabels;
@@ -94,7 +97,7 @@ class SharedMapState extends State<SharedMap> {
           _routePoints = [];
         });
       }
-      if (_points.isNotEmpty) {
+      if (widget.autoCenter && _points.isNotEmpty) {
         try {
           _mapController.move(_points.first, widget.initialZoom);
         } catch (_) {}
@@ -175,8 +178,27 @@ class SharedMapState extends State<SharedMap> {
       // ignore and fallthrough to clearing route
       debugPrint("Route calculation error: $e");
     }
-    // if anything fails, clear routePoints so UI falls back to direct lines
+  // if anything fails, clear routePoints so UI falls back to direct lines
     // if (mounted) setState(() => _routePoints = []); // Optional: keep direct lines if failed
+  }
+
+  void fitBounds(List<LatLng> points) {
+    if (points.isEmpty) return;
+    try {
+      if (points.length == 1) {
+        _mapController.move(points.first, 16.0); // Closer zoom for single point
+      } else {
+        final bounds = LatLngBounds.fromPoints(points);
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.all(50),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint("FitBounds error: $e");
+    }
   }
 
   @override
@@ -285,23 +307,25 @@ class SharedMapState extends State<SharedMap> {
                                           vertical: 2,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: i == 0
-                                              ? Colors.green
-                                              : (i == _points.length - 1 &&
-                                                      _points.length > 1)
-                                                  ? Colors.red
-                                                  : Colors.purple,
+                                          color: (_points.length == 1) 
+                                              ? Colors.red 
+                                              : (i == 0
+                                                  ? Colors.green
+                                                  : (i == _points.length - 1
+                                                      ? Colors.red
+                                                      : Colors.purple)),
                                           borderRadius: BorderRadius.circular(4),
                                         ),
                                         child: Text(
                                           (widget.pointLabels != null && i < widget.pointLabels!.length)
                                               ? widget.pointLabels![i]
-                                              : (i == 0
-                                                  ? 'Başlangıç'
-                                                  : (i == _points.length - 1 &&
-                                                          _points.length > 1)
-                                                      ? 'Bitiş'
-                                                      : '${i}'), 
+                                              : (_points.length == 1 
+                                                  ? 'Konum' 
+                                                  : (i == 0
+                                                      ? 'Başlangıç'
+                                                      : (i == _points.length - 1
+                                                          ? 'Bitiş'
+                                                          : '${i}'))), 
                                           style: const TextStyle(
                                             color: Colors.white,
                                             fontSize: 10,
@@ -312,18 +336,20 @@ class SharedMapState extends State<SharedMap> {
                                       Icon(
                                         (widget.pointLabels != null && i < widget.pointLabels!.length)
                                             ? Icons.location_on
+                                            : (_points.length == 1
+                                                ? Icons.location_pin
+                                                : (i == 0
+                                                    ? Icons.play_circle_filled
+                                                    : (i == _points.length - 1
+                                                        ? Icons.flag
+                                                        : Icons.location_on))),
+                                        color: (_points.length == 1)
+                                            ? Colors.red
                                             : (i == 0
-                                                ? Icons.play_circle_filled
-                                                : (i == _points.length - 1 &&
-                                                        _points.length > 1)
-                                                    ? Icons.flag
-                                                    : Icons.location_on),
-                                        color: i == 0
-                                            ? Colors.green
-                                            : (i == _points.length - 1 &&
-                                                    _points.length > 1)
-                                                ? Colors.red
-                                                : Colors.orange,
+                                                ? Colors.green
+                                                : (i == _points.length - 1
+                                                    ? Colors.red
+                                                    : Colors.orange)),
                                         size: 30,
                                       ),
                                     ],
