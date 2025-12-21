@@ -2,19 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../../widgets/shared_map.dart';
+import 'admin_map_controller.dart';
 
 class AdminTabRoutes extends StatefulWidget {
-  const AdminTabRoutes({super.key});
+  final AdminMapController mapController;
+  final TabController tabController;
+  final int tabIndex;
+
+  const AdminTabRoutes({
+    super.key,
+    required this.mapController,
+    required this.tabController,
+    required this.tabIndex,
+  });
 
   @override
   State<AdminTabRoutes> createState() => _AdminTabRoutesState();
 }
 
 class _AdminTabRoutesState extends State<AdminTabRoutes> {
-  // Key to access SharedMap state (e.g. for triggering route calculation)
-  final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
-
   // Input
   final _routeNameController = TextEditingController();
 
@@ -43,7 +49,45 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   void initState() {
     super.initState();
     _fetchData();
+    
+    widget.tabController.addListener(_handleTabSelection);
+    if (widget.tabController.index == widget.tabIndex) {
+       WidgetsBinding.instance.addPostFrameCallback((_) => _pushMapState());
+    }
   }
+  
+  @override
+  void dispose() {
+    widget.tabController.removeListener(_handleTabSelection);
+    _routeNameController.dispose();
+    super.dispose();
+  }
+
+  void _handleTabSelection() {
+    if (widget.tabController.index == widget.tabIndex) {
+      _pushMapState();
+    }
+  }
+
+  void _pushMapState() {
+     if (!mounted) return;
+     final points = _currentPoints;
+     // 1. Update markers (stops)
+     widget.mapController.setMarkers?.call(points);
+     
+     // 2. Update Polyline
+     // If we are editing and have a stored route, show it. 
+     // Otherwise show nothing (until calculated).
+     widget.mapController.setPolyline?.call(_editingRoutePolyline);
+     
+     // 3. Clear tap handler (Routes tab doesn't use map tap currently)
+     widget.mapController.setOnTap?.call((_) {});
+
+    if (points.isNotEmpty) {
+      widget.mapController.fitBounds?.call(points);
+    }
+  }
+
 
   Future<void> _fetchData() async {
     try {
@@ -191,6 +235,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       _editingRouteId = null;
       _editingRoutePolyline = [];
     });
+    _pushMapState();
   }
 
   void _loadForEditing(DocumentSnapshot doc) {
@@ -222,6 +267,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         }
       }
     });
+    _pushMapState();
   }
 
   Future<void> _deleteRoute(DocumentSnapshot doc) async {
@@ -264,7 +310,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
 
   Future<void> _saveRoute() async {
     // Collect the *calculated* points from the map state if possible
-    final routePolyline = _mapKey.currentState?.routePoints ?? [];
+    final routePolyline = widget.mapController.getRoutePolyline?.call() ?? [];
     
     // Also the stop markers
     final markerPoints = _currentPoints;
@@ -389,204 +435,190 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
 
     final points = _currentPoints;
 
-    return Column(
-      children: [
-        // Map Section
-        SizedBox(
-          height: 300,
-            child: SharedMap(
-              key: _mapKey,
-              editable: true,
-              showControls: false,
-              initialPoints: points, 
-              initialPolylinePoints: _editingRoutePolyline, // Show loaded path
-              onRouteSaved: (pts) {},
-            ),
-        ),
-        
-        // Controls Section
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Form Header
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                     Text(
-                      _editingRouteId == null ? "Yeni Rota Oluştur" : "Rotayı Düzenle", 
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)
-                    ),
-                    if (_editingRouteId != null)
-                      TextButton.icon(
-                        onPressed: _resetForm,
-                        icon: const Icon(Icons.cancel, size: 16),
-                        label: const Text("İptal"),
-                      )
-                  ],
-                ),
-                const SizedBox(height: 16),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Form Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+               Text(
+                _editingRouteId == null ? "Yeni Rota Oluştur" : "Rotayı Düzenle", 
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)
+              ),
+              if (_editingRouteId != null)
+                TextButton.icon(
+                  onPressed: _resetForm,
+                  icon: const Icon(Icons.cancel, size: 16),
+                  label: const Text("İptal"),
+                )
+            ],
+          ),
+          const SizedBox(height: 16),
 
-                // 0. Route Name
-                TextField(
-                  controller: _routeNameController,
-                  decoration: const InputDecoration(
-                    labelText: "Rota Adı (İsteğe Bağlı)",
-                    hintText: "Örn: Sabah Servisi",
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 1. Driver Selection
-                DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: "Sürücü Seç (Başlangıç)"),
-                  value: _selectedDriverId,
-                  items: _driverNames.entries.map((e) {
-                    final hasLoc = _driverLocations.containsKey(e.key);
-                    return DropdownMenuItem(
-                      value: e.key,
-                      enabled: hasLoc,
-                      child: Text("${e.value} ${hasLoc ? '' : '(Konum Yok)'}"),
-                    );
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedDriverId = val),
-                ),
-                const SizedBox(height: 16),
-
-                // 2. Station Selection
-                DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: "İstasyon Seç (Varış)"),
-                  value: _selectedStationId,
-                  items: _stationNames.entries.map((e) {
-                     final hasLoc = _stationLocations.containsKey(e.key);
-                    return DropdownMenuItem(
-                      value: e.key,
-                      enabled: hasLoc,
-                      child: Text("${e.value} ${hasLoc ? '' : '(Konum Yok)'}"),
-                    );
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedStationId = val),
-                ),
-                const SizedBox(height: 16),
-                
-                // 3. Users Selection
-                const Text("Yolcular (Duraklar)", style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Container(
-                  height: 150,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: ListView(
-                    children: _userNames.entries.map((e) {
-                      final hasLoc = _userLocations.containsKey(e.key);
-                      return CheckboxListTile(
-                        title: Text("${e.value} ${hasLoc ? '' : '(Konum Yok)'}"),
-                        value: _selectedUserIds.contains(e.key),
-                        onChanged: hasLoc ? (bool? selected) {
-                          setState(() {
-                            if (selected == true) {
-                              _selectedUserIds.add(e.key);
-                            } else {
-                              _selectedUserIds.remove(e.key);
-                            }
-                          });
-                        } : null, 
-                      );
-                    }).toList(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Calculate & Save Buttons
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        // Access SharedMap state to trigger route calculation
-                        onPressed: points.length > 1 ? () {
-                          _mapKey.currentState?.calculateRoute();
-                        } : null,
-                        icon: const Icon(Icons.route),
-                        label: const Text("Hesapla"),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.orange, 
-                          foregroundColor: Colors.white
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: _saveRoute,
-                        icon: const Icon(Icons.save),
-                        label: Text(_editingRouteId == null ? "Kaydet" : "Güncelle"),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green, 
-                          foregroundColor: Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const Divider(height: 32, thickness: 1),
-                
-                // Existing Routes List
-                const Text("Mevcut Rotalar", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                const SizedBox(height: 8),
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance.collection('routes').orderBy('createdAt', descending: true).snapshots(),
-                  builder: (context, snapshot) {
-                    if (snapshot.hasError) return Text("Hata: ${snapshot.error}");
-                    if (!snapshot.hasData) return const CircularProgressIndicator();
-
-                    final docs = snapshot.data!.docs;
-                    if (docs.isEmpty) return const Text("Kayıtlı rota yok.");
-
-                    return ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: docs.length,
-                      itemBuilder: (context, index) {
-                        final doc = docs[index];
-                        final data = doc.data() as Map<String, dynamic>;
-                        final name = data['name'] ?? 'İsimsiz Rota';
-                        final driverId = data['driver_id'];
-                        final driverName = _driverNames[driverId] ?? 'Bilinmeyen Sürücü';
-
-                        return Card(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          child: ListTile(
-                            title: Text(name),
-                            subtitle: Text("Sürücü: $driverName"),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.edit, color: Colors.blue),
-                                  onPressed: () => _loadForEditing(doc),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete, color: Colors.red),
-                                  onPressed: () => _deleteRoute(doc),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-                const SizedBox(height: 50), // Bottom padding
-              ],
+          // 0. Route Name
+          TextField(
+            controller: _routeNameController,
+            decoration: const InputDecoration(
+              labelText: "Rota Adı (İsteğe Bağlı)",
+              hintText: "Örn: Sabah Servisi",
             ),
           ),
-        ),
-      ],
+          const SizedBox(height: 16),
+
+          // 1. Driver Selection
+          DropdownButtonFormField<String>(
+            decoration: const InputDecoration(labelText: "Sürücü Seç (Başlangıç)"),
+            value: _selectedDriverId,
+            items: _driverNames.entries.map((e) {
+              final hasLoc = _driverLocations.containsKey(e.key);
+              return DropdownMenuItem(
+                value: e.key,
+                enabled: hasLoc,
+                child: Text("${e.value} ${hasLoc ? '' : '(Konum Yok)'}"),
+              );
+            }).toList(),
+            onChanged: (val) {
+               setState(() => _selectedDriverId = val);
+               _pushMapState();
+            }
+          ),
+          const SizedBox(height: 16),
+
+          // 2. Station Selection
+          DropdownButtonFormField<String>(
+            decoration: const InputDecoration(labelText: "İstasyon Seç (Varış)"),
+            value: _selectedStationId,
+            items: _stationNames.entries.map((e) {
+               final hasLoc = _stationLocations.containsKey(e.key);
+              return DropdownMenuItem(
+                value: e.key,
+                enabled: hasLoc,
+                child: Text("${e.value} ${hasLoc ? '' : '(Konum Yok)'}"),
+              );
+            }).toList(),
+            onChanged: (val) {
+               setState(() => _selectedStationId = val);
+               _pushMapState();
+            }
+          ),
+          const SizedBox(height: 16),
+          
+          // 3. Users Selection
+          const Text("Yolcular (Duraklar)", style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Container(
+            height: 150,
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: ListView(
+              children: _userNames.entries.map((e) {
+                final hasLoc = _userLocations.containsKey(e.key);
+                return CheckboxListTile(
+                  title: Text("${e.value} ${hasLoc ? '' : '(Konum Yok)'}"),
+                  value: _selectedUserIds.contains(e.key),
+                  onChanged: hasLoc ? (bool? selected) {
+                    setState(() {
+                      if (selected == true) {
+                        _selectedUserIds.add(e.key);
+                      } else {
+                        _selectedUserIds.remove(e.key);
+                      }
+                    });
+                    _pushMapState();
+                  } : null, 
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Calculate & Save Buttons
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: points.length > 1 ? () {
+                    widget.mapController.calculateRoute?.call();
+                  } : null,
+                  icon: const Icon(Icons.route),
+                  label: const Text("Hesapla"),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange, 
+                    foregroundColor: Colors.white
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _saveRoute,
+                  icon: const Icon(Icons.save),
+                  label: Text(_editingRouteId == null ? "Kaydet" : "Güncelle"),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green, 
+                    foregroundColor: Colors.white),
+                ),
+              ),
+            ],
+          ),
+
+          const Divider(height: 32, thickness: 1),
+          
+          // Existing Routes List
+          const Text("Mevcut Rotalar", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance.collection('routes').orderBy('createdAt', descending: true).snapshots(),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return Text("Hata: ${snapshot.error}");
+              if (!snapshot.hasData) return const CircularProgressIndicator();
+
+              final docs = snapshot.data!.docs;
+              if (docs.isEmpty) return const Text("Kayıtlı rota yok.");
+
+              return ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: docs.length,
+                itemBuilder: (context, index) {
+                  final doc = docs[index];
+                  final data = doc.data() as Map<String, dynamic>;
+                  final name = data['name'] ?? 'İsimsiz Rota';
+                  final driverId = data['driver_id'];
+                  final driverName = _driverNames[driverId] ?? 'Bilinmeyen Sürücü';
+
+                  return Card(
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    child: ListTile(
+                      title: Text(name),
+                      subtitle: Text("Sürücü: $driverName"),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.edit, color: Colors.blue),
+                            onPressed: () => _loadForEditing(doc),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete, color: Colors.red),
+                            onPressed: () => _deleteRoute(doc),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+          const SizedBox(height: 50), 
+        ],
+      ),
     );
   }
 }

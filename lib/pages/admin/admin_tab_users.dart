@@ -4,10 +4,19 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../../widgets/shared_map.dart';
+import 'admin_map_controller.dart';
 
 class AdminTabUsers extends StatefulWidget {
-  const AdminTabUsers({super.key});
+  final AdminMapController mapController;
+  final TabController tabController;
+  final int tabIndex;
+
+  const AdminTabUsers({
+    super.key, 
+    required this.mapController,
+    required this.tabController,
+    required this.tabIndex,
+  });
 
   @override
   State<AdminTabUsers> createState() => _AdminTabUsersState();
@@ -18,15 +27,80 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
   final _nameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _stationNameController = TextEditingController();
+  
+  // Locations
   LatLng? _stationLocation;
+  LatLng? _selectedLocation; // User/Driver location
 
-
+  // Editing state
   bool _isEditing = false;
   String? _editingUserId;
-
   String _selectedRole = "user";
   bool _loading = false;
-  LatLng? _selectedLocation;
+  
+  // Separate variable to track if we are creating a *station* or a *user*
+  // If true -> map tap sets station location
+  // If false -> map tap sets user location
+  bool _isCreatingStation = false;
+
+
+  @override
+  void initState() {
+    super.initState();
+    // Listen to tab changes to gain control of the map
+    widget.tabController.addListener(_handleTabSelection);
+    
+    // Initial Sync if we started on this tab
+    if (widget.tabController.index == widget.tabIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pushMapState());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.tabController.removeListener(_handleTabSelection);
+    _emailController.dispose();
+    _nameController.dispose();
+    _passwordController.dispose();
+    _stationNameController.dispose();
+    super.dispose();
+  }
+
+  void _handleTabSelection() {
+    if (widget.tabController.index == widget.tabIndex) {
+       // We became active!
+       _pushMapState();
+    }
+  }
+
+  void _pushMapState() {
+    // 1. Determine what points to show
+    List<LatLng> markers = [];
+    if (_isCreatingStation && _stationLocation != null) {
+      markers.add(_stationLocation!);
+    } else if (!_isCreatingStation && _selectedLocation != null) {
+      markers.add(_selectedLocation!);
+    }
+
+    // 2. Determine tap behavior
+    widget.mapController.setOnTap?.call((pos) {
+      if (!mounted) return;
+      setState(() {
+        if (_isCreatingStation) {
+          _stationLocation = pos;
+        } else {
+          _selectedLocation = pos;
+        }
+      });
+      // Refresh markers on map immediately
+      _pushMapState(); 
+    });
+
+    // 3. Update Markers & Labels & Clear Polyline
+    widget.mapController.setMarkers?.call(markers);
+    widget.mapController.setPolyline?.call([]); // Clear route lines from other tab
+  }
+
 
   void _show(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -40,7 +114,9 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       _selectedRole = 'user';
       _isEditing = false;
       _editingUserId = null;
+      _isCreatingStation = false; // Reset mode
     });
+    _pushMapState();
   }
 
   void _loadUserForEditing(DocumentSnapshot doc) {
@@ -49,10 +125,11 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
 
     setState(() {
       _isEditing = true;
+      _isCreatingStation = false;
       _editingUserId = uid;
       _emailController.text = data['email'] ?? '';
       _nameController.text = data['name'] ?? '';
-      _passwordController.text = ''; // Password update optional
+      _passwordController.text = ''; 
       _selectedRole = data['role'] ?? 'user';
     });
 
@@ -69,17 +146,20 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
         final locData = locSnap.data();
         if (locData != null && locData['lat'] != null) {
           setState(() {
-            _selectedLocation =
-                LatLng(locData['lat'], locData['lon']);
+            _selectedLocation = LatLng(locData['lat'], locData['lon']);
+          });
+          
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+             if (mounted && _selectedLocation != null) {
+                widget.mapController.fitBounds?.call([_selectedLocation!]);
+             }
           });
         }
       } else {
         setState(() => _selectedLocation = null);
       }
+      _pushMapState(); // Push after loading
     });
-
-    // Scroll to top
-    // (Optional: use ScrollController)
   }
 
   Future<void> _submitAccount() async {
@@ -97,7 +177,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     }
 
     if (_selectedLocation == null) {
-      _show("Lütfen konum seçin");
+      _show("Lütfen haritadan konum seçin");
       return;
     }
 
@@ -105,42 +185,28 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
 
     try {
       String uid;
-
+      
       if (_isEditing && _editingUserId != null) {
-        // --- UPDATE ---
         uid = _editingUserId!;
-        
-        // Update Firestore
         await FirebaseFirestore.instance.collection("users").doc(uid).update({
           "email": email,
           "name": name,
           "role": _selectedRole,
         });
-
-        // Update Password if provided (Requires Admin SDK or Cloud Function usually, 
-        // but here we might just re-auth. For simplicity, we skip Auth password update 
-        // or assume we only update DB data. Real auth update requires user re-login).
-        if (password.isNotEmpty) {
-             _show("Not: Şifre güncelleme admin panelinden desteklenmiyor (güvenlik)");
-        }
-
       } else {
-        // --- CREATE ---
         final cred = await FirebaseAuth.instance
             .createUserWithEmailAndPassword(email: email, password: password);
         uid = cred.user!.uid;
 
-        // User metadata
         await FirebaseFirestore.instance.collection("users").doc(uid).set({
           "email": email,
           "name": name,
           "role": _selectedRole,
-          "routeIds": [], // Initialize empty route list
+          "routeIds": [],
           "createdAt": FieldValue.serverTimestamp(),
         });
       }
 
-      // --- ROLÜNE GÖRE KONUM KAYDI ---
       final loc = {
         "uid": uid,
         "lat": _selectedLocation!.latitude,
@@ -149,16 +215,9 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       };
 
       if (_selectedRole == "user") {
-        await FirebaseFirestore.instance
-            .collection("user_locations")
-            .doc(uid)
-            .set(loc, SetOptions(merge: true));
-         // Clean up old if needed (not implemented)
+        await FirebaseFirestore.instance.collection("user_locations").doc(uid).set(loc, SetOptions(merge: true));
       } else if (_selectedRole == "driver") {
-        await FirebaseFirestore.instance
-            .collection("driver_locations")
-            .doc(uid)
-            .set(loc, SetOptions(merge: true));
+        await FirebaseFirestore.instance.collection("driver_locations").doc(uid).set(loc, SetOptions(merge: true));
       }
 
       _show(_isEditing ? "Kullanıcı güncellendi" : "Kullanıcı oluşturuldu.");
@@ -167,7 +226,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     } catch (e) {
       _show("Hata: $e");
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -191,14 +250,13 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
         "lon": _stationLocation!.longitude,
         "createdAt": FieldValue.serverTimestamp(),
       });
-
-
       _show("İstasyon oluşturuldu");
-
       setState(() {
         _stationLocation = null;
+        _stationNameController.clear();
+        _isCreatingStation = false;
       });
-      _stationNameController.clear();
+      _pushMapState();
     } catch (e) {
       _show("Hata: $e");
     }
@@ -212,28 +270,6 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-           // --- MAP ---
-           SizedBox(
-            height: 250,
-            child: SharedMap(
-              editable: true,
-              showControls: false,
-              selectedMarker: _selectedLocation,
-              initialPolylinePoints: [],
-              onTap: (pos) => setState(() => _selectedLocation = pos),
-            ),
-          ),
-
-          if (_selectedLocation != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                "Lat: ${_selectedLocation!.latitude}, "
-                "Lon: ${_selectedLocation!.longitude}",
-              ),
-            ),
-
-          const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -244,16 +280,38 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
             ],
           ),
           
+          if (!_isEditing && !_isCreatingStation)
+            const Text("Haritaya dokunarak konum seçebilirsiniz", style: TextStyle(color: Colors.grey, fontSize: 12)),
+          
+          if (_selectedLocation != null && !_isCreatingStation)
+             Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                "Seçilen Konum: ${_selectedLocation!.latitude.toStringAsFixed(4)}, ${_selectedLocation!.longitude.toStringAsFixed(4)}",
+                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blue),
+              ),
+            ),
+
+
           const SizedBox(height: 12),
 
           TextField(
               controller: _emailController,
-              decoration: const InputDecoration(labelText: "Email")),
+              decoration: const InputDecoration(labelText: "Email"),
+              // When focusing on user fields, switch to user mode (disable station mode)
+              onTap: () {
+                if (_isCreatingStation) {
+                   setState(() => _isCreatingStation = false);
+                   _pushMapState();
+                }
+              },
+          ),
           const SizedBox(height: 8),
 
           TextField(
               controller: _nameController,
-              decoration: const InputDecoration(labelText: "İsim")),
+              decoration: const InputDecoration(labelText: "İsim")
+          ),
           const SizedBox(height: 8),
 
           TextField(
@@ -262,7 +320,8 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
               decoration: InputDecoration(
                   labelText: _isEditing ? "Şifre (Değiştirilemez)" : "Şifre",
                   enabled: !_isEditing
-              )),
+              )
+          ),
 
           const SizedBox(height: 8),
           DropdownButton<String>(
@@ -297,7 +356,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
                 final docs = snapshot.data!.docs;
                 
                 return Container(
-                  height: 200, // Fixed height list
+                  height: 200, 
                   decoration: BoxDecoration(border: Border.all(color: Colors.grey)),
                   child: ListView.builder(
                     itemCount: docs.length,
@@ -317,48 +376,50 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
              },
           ),
 
-
           const Divider(height: 40, thickness: 2),
 
-
-          const Text("İstasyon Oluştur",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text("İstasyon Oluştur", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           SizedBox(height: 12),
+          const Text("Aşağıdaki alana odaklanınca harita istasyon seçim moduna geçer.", style: TextStyle(color: Colors.grey, fontSize: 12)),
 
           TextField(
             controller: _stationNameController,
-            decoration: const InputDecoration(labelText: "İstasyon Adı"),
+            decoration: const InputDecoration(labelText: "İstasyon Adı", border: OutlineInputBorder()),
+            onTap: () {
+               if (!_isCreatingStation) {
+                  setState(() => _isCreatingStation = true);
+                  _pushMapState(); // Switch map control to station marker
+               }
+            },
           ),
-
-          const SizedBox(height: 12),
-
-          SizedBox(
-            height: 230,
-            child: SharedMap(
-              editable: true,
-              showControls: false,
-              selectedMarker: _stationLocation,
-              initialPolylinePoints: const [],
-              onTap: (pos) => setState(() => _stationLocation = pos),
-            ),
-          ),
-
-          if (_stationLocation != null)
+          
+           if (_stationLocation != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
-                "İstasyon Konumu → Lat: ${_stationLocation!.latitude}, "
-                "Lon: ${_stationLocation!.longitude}",
+                "İstasyon Konumu: ${_stationLocation!.latitude.toStringAsFixed(4)}, ${_stationLocation!.longitude.toStringAsFixed(4)}",
+                 style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green),
               ),
             ),
 
           const SizedBox(height: 12),
           ElevatedButton.icon(
-            onPressed: _createStation,
+            onPressed: () {
+                // Ensure we are in station mode before creating just in case
+                if (!_isCreatingStation) {
+                   setState(() => _isCreatingStation = true);
+                   _pushMapState();
+                }
+                _createStation();
+            },
             icon: const Icon(Icons.location_on),
             label: const Text("İstasyon Oluştur"),
+             style: ElevatedButton.styleFrom(
+               backgroundColor: _isCreatingStation ? Colors.green.shade100 : null
+             ),
           ),
-
+          
+          const SizedBox(height: 50),
         ],
       ),
     );
