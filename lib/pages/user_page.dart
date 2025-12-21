@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'login_page.dart';
 import 'loc.dart';
 import 'package:geolocator/geolocator.dart';
+import 'dart:math' as math;
 
 class UserPage extends StatefulWidget {
   const UserPage({super.key});
@@ -45,6 +46,237 @@ class _UserPageState extends State<UserPage> {
     });
   }
 
+  /// Calculate distance in km between two LatLng points using Haversine formula
+  double _calculateDistance(LatLng from, LatLng to) {
+    const R = 6371.0; // Earth's radius in km
+    final lat1 = from.latitude * math.pi / 180;
+    final lat2 = to.latitude * math.pi / 180;
+    final deltaLat = (to.latitude - from.latitude) * math.pi / 180;
+    final deltaLon = (to.longitude - from.longitude) * math.pi / 180;
+
+    final a =
+        math.sin(deltaLat / 2) * math.sin(deltaLat / 2) +
+        math.cos(lat1) *
+            math.cos(lat2) *
+            math.sin(deltaLon / 2) *
+            math.sin(deltaLon / 2);
+    final c = 2 * math.asin(math.sqrt(a));
+
+    return R * c;
+  }
+
+  /// Show arrival time dialog with live vehicle position if available
+  Future<void> _showArrivalTime(BuildContext context) async {
+    if (_myLocation == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Konum bilgisi bulunamadı.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    if (_selectedRouteId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Lütfen bir rota seçin.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    // Try to get live vehicle position from Firebase
+    LatLng? targetLocation;
+    String locationSource = 'İlk Durak';
+    
+    try {
+      final liveLocationSnap = await FirebaseFirestore.instance
+          .collection('live_locations')
+          .where('routeId', isEqualTo: _selectedRouteId)
+          .limit(1)
+          .get();
+
+      if (liveLocationSnap.docs.isNotEmpty) {
+        final data = liveLocationSnap.docs.first.data();
+        final pos = data['position'];
+        if (pos != null && pos is GeoPoint) {
+          targetLocation = LatLng(pos.latitude, pos.longitude);
+          locationSource = 'Araç Konumu';
+        }
+      }
+    } catch (_) {}
+
+    // If no live vehicle, use first stop
+    if (targetLocation == null && _selectedStops.isNotEmpty) {
+      try {
+        final firstStop = _selectedStops.first as Map<String, dynamic>;
+        final pos = firstStop['position'];
+        if (pos != null && pos is GeoPoint) {
+          targetLocation = LatLng(pos.latitude, pos.longitude);
+        } else {
+          final lat = firstStop['lat'];
+          final lon = firstStop['lon'];
+          if (lat != null && lon != null) {
+            targetLocation = LatLng(
+              (lat as num).toDouble(),
+              (lon as num).toDouble(),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (targetLocation == null) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Hedef konum bulunamadı.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    // Calculate distance in km
+    final distanceKm = _calculateDistance(_myLocation!, targetLocation);
+
+    // Estimate arrival time: assuming average speed of 40 km/h in city
+    const averageSpeed = 40.0; // km/h
+    final estimatedMinutes = (distanceKm / averageSpeed * 60).toStringAsFixed(
+      0,
+    );
+    final arrivalDateTime = DateTime.now().add(
+      Duration(minutes: int.parse(estimatedMinutes)),
+    );
+    final arrivalTimeStr =
+        '${arrivalDateTime.hour.toString().padLeft(2, '0')}:${arrivalDateTime.minute.toString().padLeft(2, '0')}';
+
+    if (!context.mounted) return;
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Varış Süresi'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: locationSource == 'Araç Konumu'
+                    ? Colors.green.shade50
+                    : Colors.blue.shade50,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    locationSource == 'Araç Konumu'
+                        ? Icons.directions_bus
+                        : Icons.location_on,
+                    color: locationSource == 'Araç Konumu'
+                        ? Colors.green
+                        : Colors.blue,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    locationSource,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: locationSource == 'Araç Konumu'
+                          ? Colors.green.shade700
+                          : Colors.blue.shade700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            RichText(
+              text: TextSpan(
+                children: [
+                  const TextSpan(
+                    text: 'Mesafe: ',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                  TextSpan(
+                    text: '${distanceKm.toStringAsFixed(2)} km',
+                    style: const TextStyle(fontSize: 16, color: Colors.blue),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            RichText(
+              text: TextSpan(
+                children: [
+                  const TextSpan(
+                    text: 'Tahmini Süre: ',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                  TextSpan(
+                    text: '$estimatedMinutes dakika',
+                    style: const TextStyle(fontSize: 16, color: Colors.blue),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            RichText(
+              text: TextSpan(
+                children: [
+                  const TextSpan(
+                    text: 'Tahmini Varış Saati: ',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                  TextSpan(
+                    text: arrivalTimeStr,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      color: Colors.green,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '(Ortalama 40 km/h hız üzerinden hesaplanmıştır)',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey[600],
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Kapat'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _signOut(BuildContext context) async {
     await FirebaseAuth.instance.signOut();
     if (!context.mounted) return;
@@ -74,71 +306,89 @@ class _UserPageState extends State<UserPage> {
           // 🟦 HARİTA — seçilen rotanın durakları ile
           Expanded(
             flex: 2,
-            child: ClipRect(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('live_locations')
-                    .snapshots(),
-                builder: (context, liveSnap) {
-                  // Collect live position only for the currently selected route
-                  final livePositions = <LatLng>[];
-                  final selectedRoute = _selectedRouteId;
-                  if (selectedRoute != null && liveSnap.hasData) {
-                    for (final doc in liveSnap.data!.docs) {
-                      final data = doc.data() as Map<String, dynamic>;
-                      if (data['routeId'] != selectedRoute) continue;
-                      final pos = data['position'];
-                      if (pos != null && pos is GeoPoint) {
-                        livePositions.add(LatLng(pos.latitude, pos.longitude));
-                      }
-                    }
-                  }
-
-                  // Convert selected stops to LatLng
-                  final initialPoints = _selectedStops
-                      .whereType<Map<String, dynamic>>()
-                      .map((stop) {
-                        try {
-                          // Try old format: position as GeoPoint
-                          final pos = stop['position'];
+            child: Stack(
+              children: [
+                ClipRect(
+                  child: StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('live_locations')
+                        .snapshots(),
+                    builder: (context, liveSnap) {
+                      // Collect live position only for the currently selected route
+                      final livePositions = <LatLng>[];
+                      final selectedRoute = _selectedRouteId;
+                      if (selectedRoute != null && liveSnap.hasData) {
+                        for (final doc in liveSnap.data!.docs) {
+                          final data = doc.data() as Map<String, dynamic>;
+                          if (data['routeId'] != selectedRoute) continue;
+                          final pos = data['position'];
                           if (pos != null && pos is GeoPoint) {
-                            return LatLng(pos.latitude, pos.longitude);
-                          }
-                          // Try new format: lat and lon as direct fields
-                          final lat = stop['lat'];
-                          final lon = stop['lon'];
-                          if (lat != null && lon != null) {
-                            return LatLng(
-                              (lat as num).toDouble(),
-                              (lon as num).toDouble(),
+                            livePositions.add(
+                              LatLng(pos.latitude, pos.longitude),
                             );
                           }
-                        } catch (_) {}
-                        return null;
-                      })
-                      .whereType<LatLng>()
-                      .toList();
+                        }
+                      }
 
-                  LatLng? mapCenter;
-                  if (_myLocation != null) {
-                    mapCenter = _myLocation;
-                  } else if (initialPoints.isNotEmpty) {
-                    mapCenter = initialPoints.first;
-                  } else {
-                    mapCenter = const LatLng(41.0082, 28.9784);
-                  }
+                      // Convert selected stops to LatLng
+                      final initialPoints = _selectedStops
+                          .whereType<Map<String, dynamic>>()
+                          .map((stop) {
+                            try {
+                              // Try old format: position as GeoPoint
+                              final pos = stop['position'];
+                              if (pos != null && pos is GeoPoint) {
+                                return LatLng(pos.latitude, pos.longitude);
+                              }
+                              // Try new format: lat and lon as direct fields
+                              final lat = stop['lat'];
+                              final lon = stop['lon'];
+                              if (lat != null && lon != null) {
+                                return LatLng(
+                                  (lat as num).toDouble(),
+                                  (lon as num).toDouble(),
+                                );
+                              }
+                            } catch (_) {}
+                            return null;
+                          })
+                          .whereType<LatLng>()
+                          .toList();
 
-                  return SharedMap(
-                    editable: false,
-                    initialCenter: mapCenter,
-                    initialZoom: 15,
-                    initialPoints: initialPoints,
-                    livePositions: livePositions.isNotEmpty
-                        ? livePositions
-                        : null,
-                  );
-                },
-              ),
+                      LatLng? mapCenter;
+                      if (_myLocation != null) {
+                        mapCenter = _myLocation;
+                      } else if (initialPoints.isNotEmpty) {
+                        mapCenter = initialPoints.first;
+                      } else {
+                        mapCenter = const LatLng(41.0082, 28.9784);
+                      }
+
+                      return SharedMap(
+                        editable: false,
+                        initialCenter: mapCenter,
+                        initialZoom: 15,
+                        initialPoints: initialPoints,
+                        livePositions: livePositions.isNotEmpty
+                            ? livePositions
+                            : null,
+                      );
+                    },
+                  ),
+                ),
+                // Arrival time button - floating button at bottom right of map
+                Positioned(
+                  bottom: 16,
+                  right: 16,
+                  child: FloatingActionButton.extended(
+                    onPressed: () => _showArrivalTime(context),
+                    icon: const Icon(Icons.schedule),
+                    label: const Text('Varış Süresi'),
+                    backgroundColor: Colors.blue,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ],
             ),
           ),
 
