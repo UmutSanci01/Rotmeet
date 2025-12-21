@@ -90,7 +90,7 @@ class _UserPageState extends State<UserPage> {
     // Try to get live vehicle position from Firebase
     LatLng? targetLocation;
     String locationSource = 'İlk Durak';
-    
+
     try {
       final liveLocationSnap = await FirebaseFirestore.instance
           .collection('live_locations')
