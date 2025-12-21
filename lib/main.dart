@@ -4,6 +4,7 @@ import 'package:rotmeet/pages/admin/admin_page.dart';
 import 'firebase_options.dart';
 import 'theme/app_theme.dart';
 import 'pages/login_page.dart';
+import 'pages/admin/admin_page.dart';
 import 'pages/driver_page.dart';
 
 void main() async {
@@ -20,7 +21,8 @@ class RotMeetApp extends StatelessWidget {
     return MaterialApp(
       title: 'RotMeet',
       theme: AppTheme.lightTheme,
-      home: const LoginPage(),
+      // home: const LoginPage(),
+      home: const AdminPage(),
       debugShowCheckedModeBanner: false,
     );
   }
