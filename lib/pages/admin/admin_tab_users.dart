@@ -32,6 +32,10 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
   LatLng? _stationLocation;
   LatLng? _selectedLocation; // User/Driver location
 
+  // Linking state
+  final Set<String> _selectedStudentIds = {};
+  Map<String, String> _allStudents = {}; // uid -> name
+
   // Editing state
   bool _isEditing = false;
   String? _editingUserId;
@@ -54,6 +58,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     if (widget.tabController.index == widget.tabIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _pushMapState());
     }
+    _fetchStudents();
   }
 
   @override
@@ -102,6 +107,22 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
   }
 
 
+  // Fetch students for the parent linking dropdown
+  Future<void> _fetchStudents() async {
+    final snap = await FirebaseFirestore.instance
+        .collection('users')
+        .where('role', isEqualTo: 'student')
+        .get();
+    
+    final map = <String, String>{};
+    for (var doc in snap.docs) {
+      map[doc.id] = (doc.data()['name'] ?? 'No Name') as String;
+    }
+    setState(() {
+      _allStudents = map;
+    });
+  }
+
   void _show(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
@@ -115,6 +136,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       _isEditing = false;
       _editingUserId = null;
       _isCreatingStation = false; // Reset mode
+      _selectedStudentIds.clear();
     });
     _pushMapState();
   }
@@ -131,6 +153,14 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       _nameController.text = data['name'] ?? '';
       _passwordController.text = ''; 
       _selectedRole = data['role'] ?? 'user';
+      
+      _selectedStudentIds.clear();
+      final sIds = data['studentIds'] as List?;
+      if (sIds != null) {
+        for (var s in sIds) {
+          _selectedStudentIds.add(s.toString());
+        }
+      }
     });
 
     // Load location
@@ -163,12 +193,17 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
   }
 
   Future<void> _submitAccount() async {
-    final email = _emailController.text.trim();
+    String emailOrUsername = _emailController.text.trim();
     final name = _nameController.text.trim();
     final password = _passwordController.text;
 
-    if (email.isEmpty || name.isEmpty) {
-      _show("Email ve isim gerekli");
+    if (emailOrUsername.isEmpty || name.isEmpty) {
+      _show("Email/Kullanıcı Adı ve isim gerekli");
+      return;
+    }
+    // Location is mandatory for everyone except students (who inherit from parent)
+    if (_selectedRole != 'student' && _selectedLocation == null) {
+      _show("Lütfen haritadan konum seçin");
       return;
     }
     if (!_isEditing && password.isEmpty) {
@@ -176,10 +211,16 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       return;
     }
 
-    if (_selectedLocation == null) {
-      _show("Lütfen haritadan konum seçin");
-      return;
+    // For students, convert username to email if needed
+    String finalEmail = emailOrUsername;
+    if (_selectedRole == 'student' && !finalEmail.contains('@')) {
+      finalEmail = "$finalEmail@student.rotmeet.com";
     }
+
+    // Check for duplicate username (if creating new student and logic permits, currently Firebase handles duplicate email error)
+    
+    // Validate student selection for parents
+    // Allowed to be empty if just creating parent first
 
     setState(() => _loading = true);
 
@@ -188,36 +229,69 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
       
       if (_isEditing && _editingUserId != null) {
         uid = _editingUserId!;
+        // Note: Email update might require re-auth in Firebase Auth, usually admin SDK is detailed. 
+        // Here we just update Firestore for simplicity or assume Auth email matches.
+        // Changing Auth email from client side requires recent login. 
+        // Admin creates users, so editing email/password might fail if not logged in as that user.
+        // Let's focus on Firestore updates for now. Password update for OTHER users from client SDK is restricted.
+        
         await FirebaseFirestore.instance.collection("users").doc(uid).update({
-          "email": email,
+          "email": finalEmail,
           "name": name,
           "role": _selectedRole,
+          "studentIds": _selectedRole == 'parent' ? _selectedStudentIds.toList() : [],
         });
       } else {
         final cred = await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(email: email, password: password);
+            .createUserWithEmailAndPassword(email: finalEmail, password: password);
         uid = cred.user!.uid;
 
         await FirebaseFirestore.instance.collection("users").doc(uid).set({
-          "email": email,
+          "email": finalEmail,
+          "username": _selectedRole == 'student' ? emailOrUsername : null, // Store original username
           "name": name,
           "role": _selectedRole,
           "routeIds": [],
+          "studentIds": _selectedRole == 'parent' ? _selectedStudentIds.toList() : [],
           "createdAt": FieldValue.serverTimestamp(),
         });
       }
 
-      final loc = {
-        "uid": uid,
-        "lat": _selectedLocation!.latitude,
-        "lon": _selectedLocation!.longitude,
-        "updatedAt": FieldValue.serverTimestamp(),
-      };
+      // Refresh student list if we just added a student
+      if (_selectedRole == 'student') {
+        _fetchStudents();
+      }
 
-      if (_selectedRole == "user") {
-        await FirebaseFirestore.instance.collection("user_locations").doc(uid).set(loc, SetOptions(merge: true));
-      } else if (_selectedRole == "driver") {
-        await FirebaseFirestore.instance.collection("driver_locations").doc(uid).set(loc, SetOptions(merge: true));
+      // Save/Update Location (If selected)
+      if (_selectedLocation != null) {
+        final loc = {
+          "uid": uid,
+          "lat": _selectedLocation!.latitude,
+          "lon": _selectedLocation!.longitude,
+          "updatedAt": FieldValue.serverTimestamp(),
+        };
+
+        if (_selectedRole == "driver") {
+          await FirebaseFirestore.instance.collection("driver_locations").doc(uid).set(loc, SetOptions(merge: true));
+        } else {
+          // 'user', 'student', 'parent' -> all go to user_locations (or parents map to user_locations too?)
+          // Assuming parents and students and users all share 'user_locations' for route plotting
+          await FirebaseFirestore.instance.collection("user_locations").doc(uid).set(loc, SetOptions(merge: true));
+        }
+
+        // --- INHERITANCE LOGIC ---
+        // If this is a Parent, update all linked students with this location
+        if (_selectedRole == 'parent' && _selectedStudentIds.isNotEmpty) {
+          for (var sid in _selectedStudentIds) {
+             final studentLoc = {
+              "uid": sid,
+              "lat": _selectedLocation!.latitude,
+              "lon": _selectedLocation!.longitude,
+              "updatedAt": FieldValue.serverTimestamp(),
+            };
+            await FirebaseFirestore.instance.collection("user_locations").doc(sid).set(studentLoc, SetOptions(merge: true));
+          }
+        }
       }
 
       _show(_isEditing ? "Kullanıcı güncellendi" : "Kullanıcı oluşturuldu.");
@@ -297,7 +371,10 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
 
           TextField(
               controller: _emailController,
-              decoration: const InputDecoration(labelText: "Email"),
+              decoration: InputDecoration(
+                labelText: _selectedRole == 'student' ? "Kullanıcı Adı (Örn: ali.yilmaz)" : "Email",
+                helperText: _selectedRole == 'student' ? "Gerçek email gerekmez. Giriş için kullanılır." : null,
+              ),
               // When focusing on user fields, switch to user mode (disable station mode)
               onTap: () {
                 if (_isCreatingStation) {
@@ -327,12 +404,43 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
           DropdownButton<String>(
             value: _selectedRole,
             items: const [
-              DropdownMenuItem(value: "user", child: Text("User")),
-              DropdownMenuItem(value: "driver", child: Text("Driver")),
+              DropdownMenuItem(value: "user", child: Text("Kullanıcı (Standart)")),
+              DropdownMenuItem(value: "driver", child: Text("Sürücü")),
+              DropdownMenuItem(value: "student", child: Text("Öğrenci")),
+              DropdownMenuItem(value: "parent", child: Text("Veli")),
               DropdownMenuItem(value: "admin", child: Text("Admin")),
             ],
-            onChanged: (v) => setState(() => _selectedRole = v!),
+            onChanged: (v) {
+              setState(() => _selectedRole = v!);
+              if (v == 'parent') {
+                _fetchStudents();
+              }
+            },
           ),
+          
+          if (_selectedRole == 'parent') ...[
+            const SizedBox(height: 12),
+            const Text("Bağlı Öğrenciler", style: TextStyle(fontWeight: FontWeight.bold)),
+            Container(
+              height: 150,
+              decoration: BoxDecoration(border: Border.all(color: Colors.grey)),
+              child: ListView(
+                children: _allStudents.entries.map((e) {
+                  return CheckboxListTile(
+                    title: Text(e.value),
+                    subtitle: Text(e.key), // uid/username hint
+                    value: _selectedStudentIds.contains(e.key),
+                    onChanged: (val) {
+                      setState(() {
+                         if (val == true) _selectedStudentIds.add(e.key);
+                         else _selectedStudentIds.remove(e.key);
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
 
           const SizedBox(height: 20),
           _loading
