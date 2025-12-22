@@ -22,7 +22,7 @@ class RotMeetApp extends StatelessWidget {
       title: 'RotMeet',
       theme: AppTheme.lightTheme,
       // home: const LoginPage(),
-      home: const AdminPage(),
+      home: const LoginPage(),
       debugShowCheckedModeBanner: false,
     );
   }
