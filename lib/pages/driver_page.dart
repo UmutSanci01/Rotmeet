@@ -16,6 +16,7 @@ class DriverPage extends StatefulWidget {
 class _DriverPageState extends State<DriverPage> {
   String? _selectedRouteId;
   List<dynamic> _selectedStops = [];
+  List<dynamic> _routePoints = [];
   final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
 
   // Cache user/streams to avoid unnecessary rebuild flicker
@@ -63,7 +64,11 @@ class _DriverPageState extends State<DriverPage> {
     );
   }
 
-  void _selectRoute(String routeId, List<dynamic>? stops) {
+  void _selectRoute(
+    String routeId,
+    List<dynamic>? stops,
+    List<dynamic>? points,
+  ) {
     debugPrint(
       '[DriverPage] Selected route: $routeId, stops count: ${stops?.length ?? 0}',
     );
@@ -73,6 +78,7 @@ class _DriverPageState extends State<DriverPage> {
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
+      _routePoints = points ?? [];
       // Reset any running animation when a new route is selected
       _stopRouteAnimation();
     });
@@ -293,6 +299,29 @@ class _DriverPageState extends State<DriverPage> {
                     }
                   }
 
+                  // Convert route points to LatLng for the polyline
+                  final routePolylinePoints = _routePoints
+                      .whereType<Map<String, dynamic>>()
+                      .map((point) {
+                        try {
+                          final pos = point['position'];
+                          if (pos != null && pos is GeoPoint) {
+                            return LatLng(pos.latitude, pos.longitude);
+                          }
+                          final lat = point['lat'];
+                          final lon = point['lon'];
+                          if (lat != null && lon != null) {
+                            return LatLng(
+                              (lat as num).toDouble(),
+                              (lon as num).toDouble(),
+                            );
+                          }
+                        } catch (_) {}
+                        return null;
+                      })
+                      .whereType<LatLng>()
+                      .toList();
+
                   // Safely compute initial points and map center to avoid
                   // calling `.first` on an empty iterable (which throws).
                   // Support both old format (position: GeoPoint) and new format (lat/lon).
@@ -344,6 +373,9 @@ class _DriverPageState extends State<DriverPage> {
                       return SharedMap(
                         key: _mapKey,
                         initialPoints: initialPoints,
+                        initialPolylinePoints: routePolylinePoints.isNotEmpty
+                            ? routePolylinePoints
+                            : null,
                         // Avoid recentering during animation to prevent flicker
                         initialCenter: _isAnimating ? null : computedCenter,
                         livePosition: currentPos,
@@ -584,7 +616,13 @@ class _DriverPageState extends State<DriverPage> {
                                             vertical: 4.0,
                                           ),
                                       onTap: () {
-                                        _selectRoute(routeId, stopsList);
+                                        final pointsList =
+                                            routeData['points'] as List? ?? [];
+                                        _selectRoute(
+                                          routeId,
+                                          stopsList,
+                                          pointsList,
+                                        );
                                       },
                                     ),
                                   );

@@ -20,6 +20,7 @@ class _UserPageState extends State<UserPage> {
   bool _loadingLocation = true;
   String? _selectedRouteId;
   List<dynamic> _selectedStops = [];
+  List<dynamic> _routePoints = [];
 
   @override
   void initState() {
@@ -39,11 +40,37 @@ class _UserPageState extends State<UserPage> {
     });
   }
 
-  void _selectRoute(String routeId, List<dynamic>? stops) {
+  void _selectRoute(
+    String routeId,
+    List<dynamic>? stops,
+    List<dynamic>? points,
+  ) {
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
+      _routePoints = points ?? [];
     });
+
+    // Check if user has a stop in this route
+    final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+    final hasUserStop = _selectedStops.whereType<Map<String, dynamic>>().any(
+      (stop) => stop['id'] == currentUserId,
+    );
+
+    if (!hasUserStop && _selectedStops.isNotEmpty) {
+      // Show info message that user doesn't have a stop in this route
+      Future.delayed(const Duration(milliseconds: 300), () {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Bu rotada size ait bir durak bulunmuyor.'),
+              duration: Duration(seconds: 3),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+      });
+    }
   }
 
   /// Calculate distance in km between two LatLng points using Haversine formula
@@ -89,7 +116,7 @@ class _UserPageState extends State<UserPage> {
 
     // Try to get live vehicle position from Firebase
     LatLng? targetLocation;
-    String locationSource = 'İlk Durak';
+    String locationSource = 'Durağım';
 
     try {
       final liveLocationSnap = await FirebaseFirestore.instance
@@ -108,21 +135,31 @@ class _UserPageState extends State<UserPage> {
       }
     } catch (_) {}
 
-    // If no live vehicle, use first stop
+    // If no live vehicle, use user's own stop
     if (targetLocation == null && _selectedStops.isNotEmpty) {
+      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
       try {
-        final firstStop = _selectedStops.first as Map<String, dynamic>;
-        final pos = firstStop['position'];
-        if (pos != null && pos is GeoPoint) {
-          targetLocation = LatLng(pos.latitude, pos.longitude);
-        } else {
-          final lat = firstStop['lat'];
-          final lon = firstStop['lon'];
-          if (lat != null && lon != null) {
-            targetLocation = LatLng(
-              (lat as num).toDouble(),
-              (lon as num).toDouble(),
+        // Find the stop that belongs to the current user
+        final userStop = _selectedStops
+            .whereType<Map<String, dynamic>>()
+            .firstWhere(
+              (stop) => stop['id'] == currentUserId,
+              orElse: () => <String, dynamic>{},
             );
+
+        if (userStop.isNotEmpty) {
+          final pos = userStop['position'];
+          if (pos != null && pos is GeoPoint) {
+            targetLocation = LatLng(pos.latitude, pos.longitude);
+          } else {
+            final lat = userStop['lat'];
+            final lon = userStop['lon'];
+            if (lat != null && lon != null) {
+              targetLocation = LatLng(
+                (lat as num).toDouble(),
+                (lon as num).toDouble(),
+              );
+            }
           }
         }
       } catch (_) {}
@@ -132,8 +169,9 @@ class _UserPageState extends State<UserPage> {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Hedef konum bulunamadı.'),
+          content: Text('Bu rotada size ait bir durak bulunamadı.'),
           duration: Duration(seconds: 2),
+          backgroundColor: Colors.orange,
         ),
       );
       return;
@@ -330,9 +368,63 @@ class _UserPageState extends State<UserPage> {
                         }
                       }
 
-                      // Convert selected stops to LatLng
-                      final initialPoints = _selectedStops
+                      // Convert route points to LatLng for the polyline (full route from DB)
+                      final routePolylinePoints = _routePoints
                           .whereType<Map<String, dynamic>>()
+                          .map((point) {
+                            try {
+                              final pos = point['position'];
+                              if (pos != null && pos is GeoPoint) {
+                                return LatLng(pos.latitude, pos.longitude);
+                              }
+                              final lat = point['lat'];
+                              final lon = point['lon'];
+                              if (lat != null && lon != null) {
+                                return LatLng(
+                                  (lat as num).toDouble(),
+                                  (lon as num).toDouble(),
+                                );
+                              }
+                            } catch (_) {}
+                            return null;
+                          })
+                          .whereType<LatLng>()
+                          .toList();
+
+                      // Get all stops including start and end
+                      final allStops = _selectedStops
+                          .whereType<Map<String, dynamic>>()
+                          .map((stop) {
+                            try {
+                              final pos = stop['position'];
+                              if (pos != null && pos is GeoPoint) {
+                                return LatLng(pos.latitude, pos.longitude);
+                              }
+                              final lat = stop['lat'];
+                              final lon = stop['lon'];
+                              if (lat != null && lon != null) {
+                                return LatLng(
+                                  (lat as num).toDouble(),
+                                  (lon as num).toDouble(),
+                                );
+                              }
+                            } catch (_) {}
+                            return null;
+                          })
+                          .whereType<LatLng>()
+                          .toList();
+
+                      // Convert selected stops to LatLng - only show user's own stop
+                      final currentUserId =
+                          FirebaseAuth.instance.currentUser?.uid;
+                      final userStops = _selectedStops
+                          .whereType<Map<String, dynamic>>()
+                          .where((stop) {
+                            // Filter: only include stops where id matches current user's ID
+                            final stopUserId = stop['id'];
+                            return stopUserId != null &&
+                                stopUserId == currentUserId;
+                          })
                           .map((stop) {
                             try {
                               // Try old format: position as GeoPoint
@@ -355,11 +447,22 @@ class _UserPageState extends State<UserPage> {
                           .whereType<LatLng>()
                           .toList();
 
+                      // Use full saved polyline from routes.points
+                      final usedPolylinePoints = routePolylinePoints;
+
+                      // Combine: start + user's stop + end
+                      final initialPoints = <LatLng>[
+                        if (allStops.isNotEmpty) allStops.first, // başlangıç
+                        ...userStops, // kullanıcının durağı
+                        if (allStops.length > 1) allStops.last, // bitiş
+                      ].toSet().toList(); // Remove duplicates
+
                       LatLng? mapCenter;
-                      if (_myLocation != null) {
-                        mapCenter = _myLocation;
-                      } else if (initialPoints.isNotEmpty) {
+                      // If user has their own stop, center on it
+                      if (initialPoints.isNotEmpty) {
                         mapCenter = initialPoints.first;
+                      } else if (_myLocation != null) {
+                        mapCenter = _myLocation;
                       } else {
                         mapCenter = const LatLng(41.0082, 28.9784);
                       }
@@ -369,6 +472,9 @@ class _UserPageState extends State<UserPage> {
                         initialCenter: mapCenter,
                         initialZoom: 15,
                         initialPoints: initialPoints,
+                        initialPolylinePoints: usedPolylinePoints.isNotEmpty
+                            ? usedPolylinePoints
+                            : null,
                         livePositions: livePositions.isNotEmpty
                             ? livePositions
                             : null,
@@ -571,7 +677,14 @@ class _UserPageState extends State<UserPage> {
                                                 vertical: 2.0,
                                               ),
                                           onTap: () {
-                                            _selectRoute(routeId, stopsList);
+                                            final pointsList =
+                                                routeData['points'] as List? ??
+                                                [];
+                                            _selectRoute(
+                                              routeId,
+                                              stopsList,
+                                              pointsList,
+                                            );
                                           },
                                         ),
                                       );
