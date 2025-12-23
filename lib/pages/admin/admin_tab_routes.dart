@@ -23,6 +23,7 @@ class AdminTabRoutes extends StatefulWidget {
 class _AdminTabRoutesState extends State<AdminTabRoutes> {
   // Input
   final _routeNameController = TextEditingController();
+  bool _isCollection = false;
 
   // Selections
   String? _selectedDriverId;
@@ -233,7 +234,9 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       _selectedStationId = null;
       _routeNameController.clear();
       _editingRouteId = null;
+      _editingRouteId = null;
       _editingRoutePolyline = [];
+      _isCollection = false;
     });
     _pushMapState();
   }
@@ -243,6 +246,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
     setState(() {
       _editingRouteId = doc.id;
       _routeNameController.text = data['name'] ?? '';
+      _isCollection = data['is_collection'] ?? false;
       _selectedDriverId = data['driver_id'];
       _selectedStationId = data['end_station_id'];
       
@@ -338,6 +342,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
     // Data to save
     final Map<String, dynamic> routeData = {
       "name": routeName,
+      "is_collection": _isCollection,
       "driver_id": _selectedDriverId,
       "user_ids": _selectedUserIds.toList(),
       "end_station_id": _selectedStationId,
@@ -466,6 +471,15 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
               hintText: "Örn: Sabah Servisi",
             ),
           ),
+
+          // 0.1 Collection Route Checkbox
+          CheckboxListTile(
+            title: const Text("Toplama Rotası"),
+            subtitle: const Text("İşaretlenirse rota bitiminde dönüş rotası oluşur"),
+            value: _isCollection,
+            onChanged: (val) => setState(() => _isCollection = val ?? false),
+          ),
+          const SizedBox(height: 16),
           const SizedBox(height: 16),
 
           // 1. Driver Selection

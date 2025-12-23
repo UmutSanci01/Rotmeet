@@ -23,12 +23,17 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _signIn() async {
     setState(() => _loading = true);
     try {
-      final email = _emailController.text.trim();
+      var email = _emailController.text.trim();
       final password = _passwordController.text;
       if (email.isEmpty || password.isEmpty) {
-        _show('Email ve şifre gerekli');
+        _show('Email/Kullanıcı Adı ve şifre gerekli');
         setState(() => _loading = false);
         return;
+      }
+
+      // If input is not an email, assume it's a student username
+      if (!email.contains('@')) {
+        email = "$email@student.rotmeet.com";
       }
 
       final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
@@ -68,6 +73,9 @@ class _LoginPageState extends State<LoginPage> {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const DriverPage()),
         );
+      } else if (role == 'parent') {
+        _show("Veli Sayfası henüz hazır değil"); // Deferred
+        // TODO: Navigate to ParentPage
       } else {
         Navigator.of(
           context,
@@ -133,7 +141,7 @@ class _LoginPageState extends State<LoginPage> {
                           controller: _emailController,
                           decoration: const InputDecoration(
                             prefixIcon: Icon(Icons.email_outlined),
-                            labelText: 'Email',
+                            labelText: 'Email veya Kullanıcı Adı',
                             border: OutlineInputBorder(),
                           ),
                           onSubmitted: (_) => _signIn(),
