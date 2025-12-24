@@ -162,9 +162,9 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     final distance = const Distance();
-    // Movement update interval and speed tuning (faster)
+    // Movement update interval and speed tuning for 60 km/h
     const tick = Duration(milliseconds: 400);
-    const metersPerTick = 55.0; // previously 45.0
+    const metersPerTick = 6.67; // 60 km/h = 16.67 m/s, 400ms tick = 6.67m
 
     _animTimer?.cancel();
     _animTimer = Timer.periodic(tick, (t) async {
