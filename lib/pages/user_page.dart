@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import '../widgets/shared_map.dart';
+import '../widgets/chat_panel.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'login_page.dart';
@@ -33,6 +34,11 @@ class _UserPageState extends State<UserPage> {
   DateTime? _lastLocationTimestamp;
   // Stream subscription for live location updates
   StreamSubscription<QuerySnapshot>? _liveLocationSubscription;
+  // Chat state
+  String? _selectedDriverId;
+  String? _selectedDriverName;
+  String? _currentUserName;
+  bool _showChat = false;
 
   @override
   void initState() {
@@ -40,6 +46,30 @@ class _UserPageState extends State<UserPage> {
     _rtaCalculator = RTACalculator();
     print('[UserPage] 🚀 initState: UserPage başlatıldı');
     _loadMyLocation();
+    _loadCurrentUserName();
+  }
+
+  Future<void> _loadCurrentUserName() async {
+    try {
+      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+      if (currentUserId == null) return;
+
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(currentUserId)
+          .get();
+
+      if (userDoc.exists) {
+        final userData = userDoc.data() as Map<String, dynamic>?;
+        if (mounted) {
+          setState(() {
+            _currentUserName = userData?['name'] ?? 'Yolcu';
+          });
+        }
+      }
+    } catch (e) {
+      print('[UserPage] Current user name load error: $e');
+    }
   }
 
   Future<void> _loadMyLocation() async {
@@ -166,12 +196,36 @@ class _UserPageState extends State<UserPage> {
     String routeId,
     List<dynamic>? stops,
     List<dynamic>? points,
+    String? driverId,
   ) {
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
       _routePoints = points ?? [];
+      _selectedDriverId = driverId;
+      _showChat = false;
     });
+
+    // Load driver name
+    if (driverId != null) {
+      FirebaseFirestore.instance
+          .collection('users')
+          .doc(driverId)
+          .get()
+          .then((doc) {
+            if (doc.exists) {
+              final data = doc.data() as Map<String, dynamic>?;
+              if (mounted) {
+                setState(() {
+                  _selectedDriverName = data?['name'] ?? 'Sürücü';
+                });
+              }
+            }
+          })
+          .catchError((e) {
+            print('[UserPage] Driver adı alma hatası: $e');
+          });
+    }
 
     // Check if user has a stop in this route
     final currentUserId = FirebaseAuth.instance.currentUser?.uid;
@@ -942,6 +996,23 @@ class _UserPageState extends State<UserPage> {
                     ),
                   ),
                 ),
+                // Chat button - if driver is selected
+                if (_selectedDriverId != null)
+                  Positioned(
+                    bottom: 16,
+                    left: 16,
+                    child: FloatingActionButton.extended(
+                      onPressed: () {
+                        setState(() {
+                          _showChat = !_showChat;
+                        });
+                      },
+                      icon: const Icon(Icons.chat),
+                      label: Text(_showChat ? 'Chat Kapat' : 'Chat Aç'),
+                      backgroundColor: _showChat ? Colors.orange : Colors.green,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
                 // Arrival time button - floating button at bottom right of map
                 Positioned(
                   bottom: 16,
@@ -957,6 +1028,19 @@ class _UserPageState extends State<UserPage> {
               ],
             ),
           ),
+
+          // 🟦 CHAT PANEL (if driver selected and chat is open)
+          if (_showChat && _selectedDriverId != null)
+            SizedBox(
+              height: 250,
+              child: ChatPanel(
+                routeId: _selectedRouteId ?? '',
+                otherUserId: _selectedDriverId ?? '',
+                otherUserName: _selectedDriverName ?? 'Sürücü',
+                currentUserRole: 'user',
+                currentUserName: _currentUserName,
+              ),
+            ),
 
           // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
           Expanded(
@@ -1164,10 +1248,14 @@ class _UserPageState extends State<UserPage> {
                                                   routeData['points']
                                                       as List? ??
                                                   [];
+                                              final driverId =
+                                                  routeData['driver_id']
+                                                      as String?;
                                               _selectRoute(
                                                 routeId,
                                                 stopsList,
                                                 pointsList,
+                                                driverId,
                                               );
                                             }
                                           },
@@ -1177,11 +1265,104 @@ class _UserPageState extends State<UserPage> {
                                                 padding: const EdgeInsets.all(
                                                   12.0,
                                                 ),
-                                                child:
-                                                    _currentLiveVehiclePos !=
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    // Driver info card
+                                                    if (_selectedDriverName !=
+                                                        null)
+                                                      Container(
+                                                        margin:
+                                                            const EdgeInsets.only(
+                                                              bottom: 12,
+                                                            ),
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              10,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: Colors
+                                                              .green
+                                                              .shade50,
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                8,
+                                                              ),
+                                                          border: Border.all(
+                                                            color: Colors
+                                                                .green
+                                                                .shade200,
+                                                          ),
+                                                        ),
+                                                        child: Row(
+                                                          children: [
+                                                            const Icon(
+                                                              Icons
+                                                                  .local_shipping,
+                                                              color:
+                                                                  Colors.green,
+                                                              size: 20,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            Expanded(
+                                                              child: Column(
+                                                                crossAxisAlignment:
+                                                                    CrossAxisAlignment
+                                                                        .start,
+                                                                children: [
+                                                                  const Text(
+                                                                    'Sürücü',
+                                                                    style: TextStyle(
+                                                                      fontSize:
+                                                                          10,
+                                                                      color: Colors
+                                                                          .grey,
+                                                                    ),
+                                                                  ),
+                                                                  Text(
+                                                                    _selectedDriverName ??
+                                                                        '',
+                                                                    style: const TextStyle(
+                                                                      fontSize:
+                                                                          13,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .bold,
+                                                                      color: Colors
+                                                                          .green,
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                            if (_selectedDriverId !=
+                                                                null)
+                                                              IconButton(
+                                                                icon: const Icon(
+                                                                  Icons.chat,
+                                                                  color: Colors
+                                                                      .green,
+                                                                ),
+                                                                onPressed: () {
+                                                                  setState(() {
+                                                                    _showChat =
+                                                                        true;
+                                                                  });
+                                                                },
+                                                                tooltip:
+                                                                    'Mesaj Gönder',
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    // ETA info
+                                                    if (_currentLiveVehiclePos !=
                                                             null &&
-                                                        _routePoints.isNotEmpty
-                                                    ? Column(
+                                                        _routePoints.isNotEmpty)
+                                                      Column(
                                                         crossAxisAlignment:
                                                             CrossAxisAlignment
                                                                 .start,
@@ -1203,7 +1384,8 @@ class _UserPageState extends State<UserPage> {
                                                           ),
                                                         ],
                                                       )
-                                                    : Text(
+                                                    else
+                                                      Text(
                                                         'Araç konumu yükleniyor...',
                                                         style: TextStyle(
                                                           color:
@@ -1211,6 +1393,8 @@ class _UserPageState extends State<UserPage> {
                                                           fontSize: 12,
                                                         ),
                                                       ),
+                                                  ],
+                                                ),
                                               )
                                             else
                                               Padding(
