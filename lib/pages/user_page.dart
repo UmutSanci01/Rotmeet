@@ -39,6 +39,9 @@ class _UserPageState extends State<UserPage> {
   String? _selectedDriverName;
   String? _currentUserName;
   bool _showChat = false;
+  // Cache for preventing rebuild flicker
+  List<LatLng> _cachedPolylinePoints = [];
+  List<LatLng> _cachedInitialPoints = [];
 
   @override
   void initState() {
@@ -811,241 +814,259 @@ class _UserPageState extends State<UserPage> {
         ],
       ),
 
-      body: Column(
-        children: [
-          // 🟦 HARİTA — seçilen rotanın durakları ile
-          Expanded(
-            flex: 2,
-            child: Stack(
-              children: [
-                ClipRect(
-                  child: StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('live_locations')
-                        .snapshots(),
-                    builder: (context, liveSnap) {
-                      // Collect live position only for the currently selected route
-                      final livePositions = <LatLng>[];
-                      LatLng? latestVehiclePos;
-                      final selectedRoute = _selectedRouteId;
-                      if (selectedRoute != null && liveSnap.hasData) {
-                        for (final doc in liveSnap.data!.docs) {
-                          final data = doc.data() as Map<String, dynamic>;
-                          if (data['routeId'] != selectedRoute) continue;
-                          final pos = data['position'];
-                          if (pos != null && pos is GeoPoint) {
-                            livePositions.add(
-                              LatLng(pos.latitude, pos.longitude),
-                            );
-                            latestVehiclePos = LatLng(
-                              pos.latitude,
-                              pos.longitude,
-                            );
+      // ✅ TEK SCROLL WİDGET - Tüm sayfa scroll edilir
+      body: SingleChildScrollView(
+        child: Column(
+          children: [
+            // 🟦 HARİTA — SABİT YÜKSEKLİKTE, SCROLL İLE KAYBOLUR
+            SizedBox(
+              height: 360, // ✅ Sabit yükseklik (harita scroll ile kaybolacak)
+              child: Stack(
+                children: [
+                  ClipRect(
+                    child: StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('live_locations')
+                          .snapshots(),
+                      builder: (context, liveSnap) {
+                        // Collect live position only for the currently selected route
+                        final livePositions = <LatLng>[];
+                        LatLng? latestVehiclePos;
+                        final selectedRoute = _selectedRouteId;
+                        if (selectedRoute != null && liveSnap.hasData) {
+                          for (final doc in liveSnap.data!.docs) {
+                            final data = doc.data() as Map<String, dynamic>;
+                            if (data['routeId'] != selectedRoute) continue;
+                            final pos = data['position'];
+                            if (pos != null && pos is GeoPoint) {
+                              livePositions.add(
+                                LatLng(pos.latitude, pos.longitude),
+                              );
+                              latestVehiclePos = LatLng(
+                                pos.latitude,
+                                pos.longitude,
+                              );
+                            }
                           }
                         }
-                      }
 
-                      // Update latest live vehicle position for ETA calculation
-                      _currentLiveVehiclePos =
-                          latestVehiclePos ?? _currentLiveVehiclePos;
+                        // Update latest live vehicle position for ETA calculation
+                        _currentLiveVehiclePos =
+                            latestVehiclePos ?? _currentLiveVehiclePos;
 
-                      // Convert route points to LatLng for the polyline (full route from DB)
-                      final routePolylinePoints = _routePoints
-                          .whereType<Map<String, dynamic>>()
-                          .map((point) {
-                            try {
-                              final pos = point['position'];
-                              if (pos != null && pos is GeoPoint) {
-                                return LatLng(pos.latitude, pos.longitude);
-                              }
-                              final lat = point['lat'];
-                              final lon = point['lon'];
-                              if (lat != null && lon != null) {
-                                return LatLng(
-                                  (lat as num).toDouble(),
-                                  (lon as num).toDouble(),
-                                );
-                              }
-                            } catch (_) {}
-                            return null;
-                          })
-                          .whereType<LatLng>()
-                          .toList();
+                        // Convert route points to LatLng for the polyline (full route from DB)
+                        // ✅ Cache to prevent rebuild flicker
+                        if (_routePoints.isNotEmpty &&
+                            _cachedPolylinePoints.isEmpty) {
+                          _cachedPolylinePoints = _routePoints
+                              .whereType<Map<String, dynamic>>()
+                              .map((point) {
+                                try {
+                                  final pos = point['position'];
+                                  if (pos != null && pos is GeoPoint) {
+                                    return LatLng(pos.latitude, pos.longitude);
+                                  }
+                                  final lat = point['lat'];
+                                  final lon = point['lon'];
+                                  if (lat != null && lon != null) {
+                                    return LatLng(
+                                      (lat as num).toDouble(),
+                                      (lon as num).toDouble(),
+                                    );
+                                  }
+                                } catch (_) {}
+                                return null;
+                              })
+                              .whereType<LatLng>()
+                              .toList();
+                        }
+                        final routePolylinePoints = _cachedPolylinePoints;
 
-                      // Get all stops including start and end
-                      final allStops = _selectedStops
-                          .whereType<Map<String, dynamic>>()
-                          .map((stop) {
-                            try {
-                              final pos = stop['position'];
-                              if (pos != null && pos is GeoPoint) {
-                                return LatLng(pos.latitude, pos.longitude);
-                              }
-                              final lat = stop['lat'];
-                              final lon = stop['lon'];
-                              if (lat != null && lon != null) {
-                                return LatLng(
-                                  (lat as num).toDouble(),
-                                  (lon as num).toDouble(),
-                                );
-                              }
-                            } catch (_) {}
-                            return null;
-                          })
-                          .whereType<LatLng>()
-                          .toList();
+                        // Get all stops including start and end
+                        final allStops = _selectedStops
+                            .whereType<Map<String, dynamic>>()
+                            .map((stop) {
+                              try {
+                                final pos = stop['position'];
+                                if (pos != null && pos is GeoPoint) {
+                                  return LatLng(pos.latitude, pos.longitude);
+                                }
+                                final lat = stop['lat'];
+                                final lon = stop['lon'];
+                                if (lat != null && lon != null) {
+                                  return LatLng(
+                                    (lat as num).toDouble(),
+                                    (lon as num).toDouble(),
+                                  );
+                                }
+                              } catch (_) {}
+                              return null;
+                            })
+                            .whereType<LatLng>()
+                            .toList();
 
-                      // Convert selected stops to LatLng - only show user's own stop
-                      final currentUserId =
-                          FirebaseAuth.instance.currentUser?.uid;
-                      final userStops = _selectedStops
-                          .whereType<Map<String, dynamic>>()
-                          .where((stop) {
-                            // Filter: only include stops where id matches current user's ID
-                            final stopUserId = stop['id'];
-                            return stopUserId != null &&
-                                stopUserId == currentUserId;
-                          })
-                          .map((stop) {
-                            try {
-                              // Try old format: position as GeoPoint
-                              final pos = stop['position'];
-                              if (pos != null && pos is GeoPoint) {
-                                return LatLng(pos.latitude, pos.longitude);
-                              }
-                              // Try new format: lat and lon as direct fields
-                              final lat = stop['lat'];
-                              final lon = stop['lon'];
-                              if (lat != null && lon != null) {
-                                return LatLng(
-                                  (lat as num).toDouble(),
-                                  (lon as num).toDouble(),
-                                );
-                              }
-                            } catch (_) {}
-                            return null;
-                          })
-                          .whereType<LatLng>()
-                          .toList();
+                        // Convert selected stops to LatLng - only show user's own stop
+                        final currentUserId =
+                            FirebaseAuth.instance.currentUser?.uid;
+                        final userStops = _selectedStops
+                            .whereType<Map<String, dynamic>>()
+                            .where((stop) {
+                              // Filter: only include stops where id matches current user's ID
+                              final stopUserId = stop['id'];
+                              return stopUserId != null &&
+                                  stopUserId == currentUserId;
+                            })
+                            .map((stop) {
+                              try {
+                                // Try old format: position as GeoPoint
+                                final pos = stop['position'];
+                                if (pos != null && pos is GeoPoint) {
+                                  return LatLng(pos.latitude, pos.longitude);
+                                }
+                                // Try new format: lat and lon as direct fields
+                                final lat = stop['lat'];
+                                final lon = stop['lon'];
+                                if (lat != null && lon != null) {
+                                  return LatLng(
+                                    (lat as num).toDouble(),
+                                    (lon as num).toDouble(),
+                                  );
+                                }
+                              } catch (_) {}
+                              return null;
+                            })
+                            .whereType<LatLng>()
+                            .toList();
 
-                      // Use full saved polyline from routes.points
-                      final usedPolylinePoints = routePolylinePoints;
+                        // Use full saved polyline from routes.points
+                        final usedPolylinePoints = routePolylinePoints;
 
-                      // Combine: start + user's stop + end
-                      final initialPoints = <LatLng>[
-                        if (allStops.isNotEmpty) allStops.first, // başlangıç
-                        ...userStops, // kullanıcının durağı
-                        if (allStops.length > 1) allStops.last, // bitiş
-                      ].toSet().toList(); // Remove duplicates
+                        // Combine: start + user's stop + end
+                        // ✅ Cache to prevent rebuild flicker
+                        if (_selectedStops.isNotEmpty &&
+                            _cachedInitialPoints.isEmpty) {
+                          _cachedInitialPoints = <LatLng>[
+                            if (allStops.isNotEmpty)
+                              allStops.first, // başlangıç
+                            ...userStops, // kullanıcının durağı
+                            if (allStops.length > 1) allStops.last, // bitiş
+                          ].toSet().toList(); // Remove duplicates
+                        }
+                        final initialPoints = _cachedInitialPoints;
 
-                      LatLng? mapCenter;
-                      // If user has their own stop, center on it
-                      if (initialPoints.isNotEmpty) {
-                        mapCenter = initialPoints.first;
-                      } else if (_myLocation != null) {
-                        mapCenter = _myLocation;
-                      } else {
-                        mapCenter = const LatLng(41.0082, 28.9784);
-                      }
+                        LatLng? mapCenter;
+                        // If user has their own stop, center on it
+                        if (initialPoints.isNotEmpty) {
+                          mapCenter = initialPoints.first;
+                        } else if (_myLocation != null) {
+                          mapCenter = _myLocation;
+                        } else {
+                          mapCenter = const LatLng(41.0082, 28.9784);
+                        }
 
-                      return SharedMap(
-                        editable: false,
-                        initialCenter: mapCenter,
-                        initialZoom: 15,
-                        initialPoints: initialPoints,
-                        initialPolylinePoints: usedPolylinePoints.isNotEmpty
-                            ? usedPolylinePoints
-                            : null,
-                        livePositions: livePositions.isNotEmpty
-                            ? livePositions
-                            : null,
-                      );
-                    },
+                        return SharedMap(
+                          editable: false,
+                          initialCenter: mapCenter,
+                          initialZoom: 15,
+                          initialPoints: initialPoints,
+                          initialPolylinePoints: usedPolylinePoints.isNotEmpty
+                              ? usedPolylinePoints
+                              : null,
+                          livePositions: livePositions.isNotEmpty
+                              ? livePositions
+                              : null,
+                        );
+                      },
+                    ),
                   ),
-                ),
-                // ETA overlay updated every 10 seconds
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.6),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.timer, color: Colors.white, size: 16),
-                        const SizedBox(width: 6),
-                        Text(
-                          _etaMinutes != null && _etaDistanceKm != null
-                              ? 'Araç → Size: ${_etaMinutes!.toStringAsFixed(0)} dk · ${_etaDistanceKm!.toStringAsFixed(2)} km'
-                              : _currentLiveVehiclePos == null
-                              ? '🔄 Araç konumu yükleniyor...'
-                              : '⏱️ ETA hesaplanıyor...',
-                          style: const TextStyle(
+                  // ETA overlay updated every 10 seconds
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.6),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.timer,
                             color: Colors.white,
-                            fontSize: 12,
+                            size: 16,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 6),
+                          Text(
+                            _etaMinutes != null && _etaDistanceKm != null
+                                ? 'Araç → Size: ${_etaMinutes!.toStringAsFixed(0)} dk · ${_etaDistanceKm!.toStringAsFixed(2)} km'
+                                : _currentLiveVehiclePos == null
+                                ? '🔄 Araç konumu yükleniyor...'
+                                : '⏱️ ETA hesaplanıyor...',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                // Chat button - if driver is selected
-                if (_selectedDriverId != null)
+                  // Chat button - if driver is selected
+                  if (_selectedDriverId != null)
+                    Positioned(
+                      bottom: 16,
+                      left: 16,
+                      child: FloatingActionButton.extended(
+                        onPressed: () {
+                          setState(() {
+                            _showChat = !_showChat;
+                          });
+                        },
+                        icon: const Icon(Icons.chat),
+                        label: Text(_showChat ? 'Chat Kapat' : 'Chat Aç'),
+                        backgroundColor: _showChat
+                            ? Colors.orange
+                            : Colors.green,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  // Arrival time button - floating button at bottom right of map
                   Positioned(
                     bottom: 16,
-                    left: 16,
+                    right: 16,
                     child: FloatingActionButton.extended(
-                      onPressed: () {
-                        setState(() {
-                          _showChat = !_showChat;
-                        });
-                      },
-                      icon: const Icon(Icons.chat),
-                      label: Text(_showChat ? 'Chat Kapat' : 'Chat Aç'),
-                      backgroundColor: _showChat ? Colors.orange : Colors.green,
+                      onPressed: () => _showArrivalTime(context),
+                      icon: const Icon(Icons.schedule),
+                      label: const Text('Varış Süresi'),
+                      backgroundColor: Colors.blue,
                       foregroundColor: Colors.white,
                     ),
                   ),
-                // Arrival time button - floating button at bottom right of map
-                Positioned(
-                  bottom: 16,
-                  right: 16,
-                  child: FloatingActionButton.extended(
-                    onPressed: () => _showArrivalTime(context),
-                    icon: const Icon(Icons.schedule),
-                    label: const Text('Varış Süresi'),
-                    backgroundColor: Colors.blue,
-                    foregroundColor: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // 🟦 CHAT PANEL (if driver selected and chat is open)
-          if (_showChat && _selectedDriverId != null)
-            SizedBox(
-              height: 250,
-              child: ChatPanel(
-                routeId: _selectedRouteId ?? '',
-                otherUserId: _selectedDriverId ?? '',
-                otherUserName: _selectedDriverName ?? 'Sürücü',
-                currentUserRole: 'user',
-                currentUserName: _currentUserName,
+                ],
               ),
             ),
 
-          // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
-          Expanded(
-            flex: 3,
-            child: FutureBuilder<DocumentSnapshot>(
+            // 🟦 CHAT PANEL (if driver selected and chat is open)
+            if (_showChat && _selectedDriverId != null)
+              SizedBox(
+                height: 250,
+                child: ChatPanel(
+                  routeId: _selectedRouteId ?? '',
+                  otherUserId: _selectedDriverId ?? '',
+                  otherUserName: _selectedDriverName ?? 'Sürücü',
+                  currentUserRole: 'user',
+                  currentUserName: _currentUserName,
+                ),
+              ),
+
+            // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
+            // ✅ Expanded YOK - Column içinde normal widget
+            FutureBuilder<DocumentSnapshot>(
               future: FirebaseFirestore.instance
                   .collection('users')
                   .doc(FirebaseAuth.instance.currentUser!.uid)
@@ -1157,273 +1178,268 @@ class _UserPageState extends State<UserPage> {
                       const SizedBox(height: 6),
 
                       // Route list
-                      Expanded(
-                        child: routeIds.isEmpty
-                            ? const Center(
-                                child: Text(
-                                  'Henüz rota atanmamış.',
-                                  style: TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 12,
-                                  ),
+                      // ✅ shrinkWrap + NeverScrollableScrollPhysics - Ana scroll'a izin ver
+                      routeIds.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Henüz rota atanmamış.',
+                                style: TextStyle(
+                                  color: Colors.grey,
+                                  fontSize: 12,
                                 ),
-                              )
-                            : StreamBuilder<QuerySnapshot>(
-                                stream: _buildUserRoutesStream(
-                                  routeIds.whereType<String>().toList(),
-                                ),
-                                builder: (context, routeSnap) {
-                                  if (routeSnap.connectionState ==
-                                      ConnectionState.waiting) {
-                                    return const Center(
-                                      child: CircularProgressIndicator(),
-                                    );
+                              ),
+                            )
+                          : StreamBuilder<QuerySnapshot>(
+                              stream: _buildUserRoutesStream(
+                                routeIds.whereType<String>().toList(),
+                              ),
+                              builder: (context, routeSnap) {
+                                if (routeSnap.connectionState ==
+                                    ConnectionState.waiting) {
+                                  return const Center(
+                                    child: CircularProgressIndicator(),
+                                  );
+                                }
+
+                                final routes = routeSnap.data?.docs ?? [];
+                                routes.sort((a, b) {
+                                  final aData =
+                                      a.data() as Map<String, dynamic>;
+                                  final bData =
+                                      b.data() as Map<String, dynamic>;
+                                  final aCreatedAt =
+                                      aData['createdAt'] as Timestamp?;
+                                  final bCreatedAt =
+                                      bData['createdAt'] as Timestamp?;
+                                  if (aCreatedAt == null &&
+                                      bCreatedAt == null) {
+                                    return 0;
                                   }
+                                  if (aCreatedAt == null) return 1;
+                                  if (bCreatedAt == null) return -1;
+                                  return bCreatedAt.compareTo(aCreatedAt);
+                                });
 
-                                  final routes = routeSnap.data?.docs ?? [];
-                                  routes.sort((a, b) {
-                                    final aData =
-                                        a.data() as Map<String, dynamic>;
-                                    final bData =
-                                        b.data() as Map<String, dynamic>;
-                                    final aCreatedAt =
-                                        aData['createdAt'] as Timestamp?;
-                                    final bCreatedAt =
-                                        bData['createdAt'] as Timestamp?;
-                                    if (aCreatedAt == null &&
-                                        bCreatedAt == null) {
-                                      return 0;
-                                    }
-                                    if (aCreatedAt == null) return 1;
-                                    if (bCreatedAt == null) return -1;
-                                    return bCreatedAt.compareTo(aCreatedAt);
-                                  });
+                                // ✅ shrinkWrap: true, physics: NeverScrollable
+                                return ListView.builder(
+                                  shrinkWrap: true, // ✅ İçerik kadar yer kapla
+                                  physics:
+                                      const NeverScrollableScrollPhysics(), // ✅ Kendi scroll etme
+                                  itemCount: routes.length,
+                                  itemBuilder: (context, index) {
+                                    final routeDoc = routes[index];
+                                    final routeData =
+                                        routeDoc.data() as Map<String, dynamic>;
+                                    final routeId = routeDoc.id;
+                                    final name =
+                                        routeData['name'] ?? 'İsimsiz Rota';
+                                    final stopsList =
+                                        routeData['stops'] as List? ?? [];
+                                    final stopsCount = stopsList.length;
+                                    final isSelected =
+                                        _selectedRouteId == routeId;
 
-                                  return ListView.builder(
-                                    itemCount: routes.length,
-                                    itemBuilder: (context, index) {
-                                      final routeDoc = routes[index];
-                                      final routeData =
-                                          routeDoc.data()
-                                              as Map<String, dynamic>;
-                                      final routeId = routeDoc.id;
-                                      final name =
-                                          routeData['name'] ?? 'İsimsiz Rota';
-                                      final stopsList =
-                                          routeData['stops'] as List? ?? [];
-                                      final stopsCount = stopsList.length;
-                                      final isSelected =
-                                          _selectedRouteId == routeId;
-
-                                      return Card(
-                                        elevation: isSelected ? 4 : 1,
-                                        margin: const EdgeInsets.symmetric(
-                                          vertical: 4.0,
+                                    return Card(
+                                      elevation: isSelected ? 4 : 1,
+                                      margin: const EdgeInsets.symmetric(
+                                        vertical: 4.0,
+                                      ),
+                                      color: isSelected
+                                          ? Colors.blue.shade50
+                                          : Colors.white,
+                                      child: ExpansionTile(
+                                        leading: Icon(
+                                          Icons.route,
+                                          color: Colors.blue.shade600,
+                                          size: 18,
                                         ),
-                                        color: isSelected
-                                            ? Colors.blue.shade50
-                                            : Colors.white,
-                                        child: ExpansionTile(
-                                          leading: Icon(
-                                            Icons.route,
-                                            color: Colors.blue.shade600,
-                                            size: 18,
+                                        title: Text(
+                                          name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
                                           ),
-                                          title: Text(
-                                            name,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                          subtitle: Text(
-                                            '$stopsCount durak',
-                                            style: const TextStyle(
-                                              fontSize: 10,
-                                            ),
-                                          ),
-                                          onExpansionChanged: (expanded) {
-                                            if (expanded) {
-                                              final pointsList =
-                                                  routeData['points']
-                                                      as List? ??
-                                                  [];
-                                              final driverId =
-                                                  routeData['driver_id']
-                                                      as String?;
-                                              _selectRoute(
-                                                routeId,
-                                                stopsList,
-                                                pointsList,
-                                                driverId,
-                                              );
-                                            }
-                                          },
-                                          children: [
-                                            if (isSelected)
-                                              Padding(
-                                                padding: const EdgeInsets.all(
-                                                  12.0,
-                                                ),
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    // Driver info card
-                                                    if (_selectedDriverName !=
-                                                        null)
-                                                      Container(
-                                                        margin:
-                                                            const EdgeInsets.only(
-                                                              bottom: 12,
+                                        ),
+                                        subtitle: Text(
+                                          '$stopsCount durak',
+                                          style: const TextStyle(fontSize: 10),
+                                        ),
+                                        onExpansionChanged: (expanded) {
+                                          if (expanded) {
+                                            final pointsList =
+                                                routeData['points'] as List? ??
+                                                [];
+                                            final driverId =
+                                                routeData['driver_id']
+                                                    as String?;
+                                            _selectRoute(
+                                              routeId,
+                                              stopsList,
+                                              pointsList,
+                                              driverId,
+                                            );
+                                          }
+                                        },
+                                        children: [
+                                          if (isSelected)
+                                            Padding(
+                                              padding: const EdgeInsets.all(
+                                                12.0,
+                                              ),
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  // Driver info card
+                                                  if (_selectedDriverName !=
+                                                      null)
+                                                    Container(
+                                                      margin:
+                                                          const EdgeInsets.only(
+                                                            bottom: 12,
+                                                          ),
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                            10,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: Colors
+                                                            .green
+                                                            .shade50,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              8,
                                                             ),
-                                                        padding:
-                                                            const EdgeInsets.all(
-                                                              10,
-                                                            ),
-                                                        decoration: BoxDecoration(
+                                                        border: Border.all(
                                                           color: Colors
                                                               .green
-                                                              .shade50,
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                8,
-                                                              ),
-                                                          border: Border.all(
-                                                            color: Colors
-                                                                .green
-                                                                .shade200,
-                                                          ),
-                                                        ),
-                                                        child: Row(
-                                                          children: [
-                                                            const Icon(
-                                                              Icons
-                                                                  .local_shipping,
-                                                              color:
-                                                                  Colors.green,
-                                                              size: 20,
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 8,
-                                                            ),
-                                                            Expanded(
-                                                              child: Column(
-                                                                crossAxisAlignment:
-                                                                    CrossAxisAlignment
-                                                                        .start,
-                                                                children: [
-                                                                  const Text(
-                                                                    'Sürücü',
-                                                                    style: TextStyle(
-                                                                      fontSize:
-                                                                          10,
-                                                                      color: Colors
-                                                                          .grey,
-                                                                    ),
-                                                                  ),
-                                                                  Text(
-                                                                    _selectedDriverName ??
-                                                                        '',
-                                                                    style: const TextStyle(
-                                                                      fontSize:
-                                                                          13,
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .bold,
-                                                                      color: Colors
-                                                                          .green,
-                                                                    ),
-                                                                  ),
-                                                                ],
-                                                              ),
-                                                            ),
-                                                            if (_selectedDriverId !=
-                                                                null)
-                                                              IconButton(
-                                                                icon: const Icon(
-                                                                  Icons.chat,
-                                                                  color: Colors
-                                                                      .green,
-                                                                ),
-                                                                onPressed: () {
-                                                                  setState(() {
-                                                                    _showChat =
-                                                                        true;
-                                                                  });
-                                                                },
-                                                                tooltip:
-                                                                    'Mesaj Gönder',
-                                                              ),
-                                                          ],
+                                                              .shade200,
                                                         ),
                                                       ),
-                                                    // ETA info
-                                                    if (_currentLiveVehiclePos !=
-                                                            null &&
-                                                        _routePoints.isNotEmpty)
-                                                      Column(
-                                                        crossAxisAlignment:
-                                                            CrossAxisAlignment
-                                                                .start,
+                                                      child: Row(
                                                         children: [
-                                                          Text(
-                                                            'Duraklar ve ETA',
-                                                            style:
-                                                                Theme.of(
-                                                                      context,
-                                                                    )
-                                                                    .textTheme
-                                                                    .titleSmall,
+                                                          const Icon(
+                                                            Icons
+                                                                .local_shipping,
+                                                            color: Colors.green,
+                                                            size: 20,
                                                           ),
                                                           const SizedBox(
-                                                            height: 8,
+                                                            width: 8,
                                                           ),
-                                                          ..._buildStopsWithEta(
-                                                            stopsList,
+                                                          Expanded(
+                                                            child: Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment
+                                                                      .start,
+                                                              children: [
+                                                                const Text(
+                                                                  'Sürücü',
+                                                                  style: TextStyle(
+                                                                    fontSize:
+                                                                        10,
+                                                                    color: Colors
+                                                                        .grey,
+                                                                  ),
+                                                                ),
+                                                                Text(
+                                                                  _selectedDriverName ??
+                                                                      '',
+                                                                  style: const TextStyle(
+                                                                    fontSize:
+                                                                        13,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .bold,
+                                                                    color: Colors
+                                                                        .green,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
                                                           ),
+                                                          if (_selectedDriverId !=
+                                                              null)
+                                                            IconButton(
+                                                              icon: const Icon(
+                                                                Icons.chat,
+                                                                color: Colors
+                                                                    .green,
+                                                              ),
+                                                              onPressed: () {
+                                                                setState(() {
+                                                                  _showChat =
+                                                                      true;
+                                                                });
+                                                              },
+                                                              tooltip:
+                                                                  'Mesaj Gönder',
+                                                            ),
                                                         ],
-                                                      )
-                                                    else
-                                                      Text(
-                                                        'Araç konumu yükleniyor...',
-                                                        style: TextStyle(
-                                                          color:
-                                                              Colors.grey[600],
-                                                          fontSize: 12,
-                                                        ),
                                                       ),
-                                                  ],
-                                                ),
-                                              )
-                                            else
-                                              Padding(
-                                                padding: const EdgeInsets.all(
-                                                  12.0,
-                                                ),
-                                                child: Text(
-                                                  'Detayları görmek için genişletiniz',
-                                                  style: TextStyle(
-                                                    color: Colors.grey[600],
-                                                    fontSize: 12,
-                                                  ),
+                                                    ),
+                                                  // ETA info
+                                                  if (_currentLiveVehiclePos !=
+                                                          null &&
+                                                      _routePoints.isNotEmpty)
+                                                    Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Text(
+                                                          'Duraklar ve ETA',
+                                                          style:
+                                                              Theme.of(context)
+                                                                  .textTheme
+                                                                  .titleSmall,
+                                                        ),
+                                                        const SizedBox(
+                                                          height: 8,
+                                                        ),
+                                                        ..._buildStopsWithEta(
+                                                          stopsList,
+                                                        ),
+                                                      ],
+                                                    )
+                                                  else
+                                                    Text(
+                                                      'Araç konumu yükleniyor...',
+                                                      style: TextStyle(
+                                                        color: Colors.grey[600],
+                                                        fontSize: 12,
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            )
+                                          else
+                                            Padding(
+                                              padding: const EdgeInsets.all(
+                                                12.0,
+                                              ),
+                                              child: Text(
+                                                'Detayları görmek için genişletiniz',
+                                                style: TextStyle(
+                                                  color: Colors.grey[600],
+                                                  fontSize: 12,
                                                 ),
                                               ),
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                  );
-                                },
-                              ),
-                      ),
+                                            ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
                     ],
                   ),
                 );
               },
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
