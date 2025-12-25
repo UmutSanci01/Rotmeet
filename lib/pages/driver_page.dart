@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../widgets/shared_map.dart';
+import '../widgets/chat_panel.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
@@ -16,6 +17,7 @@ class DriverPage extends StatefulWidget {
 class _DriverPageState extends State<DriverPage> {
   String? _selectedRouteId;
   List<dynamic> _selectedStops = [];
+  List<dynamic> _routePoints = [];
   final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
 
   // Cache user/streams to avoid unnecessary rebuild flicker
@@ -34,6 +36,11 @@ class _DriverPageState extends State<DriverPage> {
   List<LatLng> _animPath = const [];
   int _pauseTicks = 0;
   int _firebaseUpdateCounter = 0; // Only update Firebase every N ticks
+  // Chat state
+  String? _selectedPassengerId;
+  String? _selectedPassengerName;
+  String? _currentDriverName;
+  bool _showChat = false;
 
   @override
   void dispose() {
@@ -52,6 +59,27 @@ class _DriverPageState extends State<DriverPage> {
         .doc(_uid)
         .get();
     _routesStream = FirebaseFirestore.instance.collection('routes').snapshots();
+    _loadCurrentDriverName();
+  }
+
+  Future<void> _loadCurrentDriverName() async {
+    try {
+      final driverDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_uid)
+          .get();
+
+      if (driverDoc.exists) {
+        final data = driverDoc.data() as Map<String, dynamic>?;
+        if (mounted) {
+          setState(() {
+            _currentDriverName = data?['name'] ?? 'Şoför';
+          });
+        }
+      }
+    } catch (e) {
+      print('[DriverPage] Driver name load error: $e');
+    }
   }
 
   Future<void> _signOut(BuildContext context) async {
@@ -63,7 +91,11 @@ class _DriverPageState extends State<DriverPage> {
     );
   }
 
-  void _selectRoute(String routeId, List<dynamic>? stops) {
+  void _selectRoute(
+    String routeId,
+    List<dynamic>? stops,
+    List<dynamic>? points,
+  ) {
     debugPrint(
       '[DriverPage] Selected route: $routeId, stops count: ${stops?.length ?? 0}',
     );
@@ -73,9 +105,80 @@ class _DriverPageState extends State<DriverPage> {
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
+      _routePoints = points ?? [];
+      _selectedPassengerId = null;
+      _selectedPassengerName = null;
+      _showChat = false;
       // Reset any running animation when a new route is selected
       _stopRouteAnimation();
     });
+
+    // Show passengers dialog
+    if (stops != null && stops.isNotEmpty) {
+      final passengerStops = (stops as List)
+          .whereType<Map<String, dynamic>>()
+          .where((s) => s['id'] != null && s['id'] != _uid)
+          .toList();
+
+      if (passengerStops.isNotEmpty) {
+        Future.delayed(const Duration(milliseconds: 300), () {
+          if (!mounted) return;
+          showDialog(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Yolcuları Seç'),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: passengerStops.length,
+                  itemBuilder: (ctx, idx) {
+                    final stop = passengerStops[idx];
+                    final passengerId = stop['id'] as String?;
+                    final passengerName = stop['name'] ?? 'Yolcu ${idx + 1}';
+
+                    return ListTile(
+                      leading: const Icon(Icons.person, color: Colors.blue),
+                      title: Text(passengerName),
+                      subtitle: Text('ID: ${passengerId?.substring(0, 8)}...'),
+                      trailing: const Icon(Icons.chat, color: Colors.green),
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        if (passengerId != null) {
+                          _selectPassenger(passengerId, passengerName);
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                  },
+                  child: const Text('Kapat'),
+                ),
+              ],
+            ),
+          );
+        });
+      }
+    }
+  }
+
+  void _selectPassenger(String passengerId, String passengerName) {
+    setState(() {
+      _selectedPassengerId = passengerId;
+      _selectedPassengerName = passengerName;
+      _showChat = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$passengerName ile mesajlaşabilirsiniz'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   // Convert Firestore stop objects to LatLngs (supports GeoPoint or lat/lon fields)
@@ -156,9 +259,9 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     final distance = const Distance();
-    // Movement update interval and speed tuning (faster)
+    // Movement update interval and speed tuning for 60 km/h
     const tick = Duration(milliseconds: 400);
-    const metersPerTick = 55.0; // previously 45.0
+    const metersPerTick = 6.67; // 60 km/h = 16.67 m/s, 400ms tick = 6.67m
 
     _animTimer?.cancel();
     _animTimer = Timer.periodic(tick, (t) async {
@@ -293,6 +396,29 @@ class _DriverPageState extends State<DriverPage> {
                     }
                   }
 
+                  // Convert route points to LatLng for the polyline
+                  final routePolylinePoints = _routePoints
+                      .whereType<Map<String, dynamic>>()
+                      .map((point) {
+                        try {
+                          final pos = point['position'];
+                          if (pos != null && pos is GeoPoint) {
+                            return LatLng(pos.latitude, pos.longitude);
+                          }
+                          final lat = point['lat'];
+                          final lon = point['lon'];
+                          if (lat != null && lon != null) {
+                            return LatLng(
+                              (lat as num).toDouble(),
+                              (lon as num).toDouble(),
+                            );
+                          }
+                        } catch (_) {}
+                        return null;
+                      })
+                      .whereType<LatLng>()
+                      .toList();
+
                   // Safely compute initial points and map center to avoid
                   // calling `.first` on an empty iterable (which throws).
                   // Support both old format (position: GeoPoint) and new format (lat/lon).
@@ -341,18 +467,61 @@ class _DriverPageState extends State<DriverPage> {
                   return ValueListenableBuilder<LatLng?>(
                     valueListenable: _liveVehiclePos,
                     builder: (_, currentPos, __) {
-                      return SharedMap(
-                        key: _mapKey,
-                        initialPoints: initialPoints,
-                        // Avoid recentering during animation to prevent flicker
-                        initialCenter: _isAnimating ? null : computedCenter,
-                        livePosition: currentPos,
+                      return Stack(
+                        children: [
+                          SharedMap(
+                            key: _mapKey,
+                            initialPoints: initialPoints,
+                            initialPolylinePoints:
+                                routePolylinePoints.isNotEmpty
+                                ? routePolylinePoints
+                                : null,
+                            // Avoid recentering during animation to prevent flicker
+                            initialCenter: _isAnimating ? null : computedCenter,
+                            livePosition: currentPos,
+                          ),
+                          // Chat toggle button
+                          if (_selectedPassengerId != null)
+                            Positioned(
+                              bottom: 16,
+                              left: 16,
+                              child: FloatingActionButton.extended(
+                                onPressed: () {
+                                  setState(() {
+                                    _showChat = !_showChat;
+                                  });
+                                },
+                                icon: const Icon(Icons.chat),
+                                label: Text(
+                                  _showChat ? 'Chat Kapat' : 'Chat Aç',
+                                ),
+                                backgroundColor: _showChat
+                                    ? Colors.orange
+                                    : Colors.green,
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                        ],
                       );
                     },
                   );
                 },
               ),
             ),
+
+            // 🟦 CHAT PANEL (if passenger selected and chat is open)
+            if (_showChat && _selectedPassengerId != null)
+              SizedBox(
+                height: 200,
+                child: ChatPanel(
+                  routeId: _selectedRouteId ?? '',
+                  otherUserId: _selectedPassengerId ?? '',
+                  otherUserName: _selectedPassengerName ?? 'Yolcu',
+                  currentUserRole: 'driver',
+                  currentUserName: _currentDriverName,
+                ),
+              ),
+
             Expanded(
               flex: 2,
               child: FutureBuilder<DocumentSnapshot>(
@@ -584,7 +753,13 @@ class _DriverPageState extends State<DriverPage> {
                                             vertical: 4.0,
                                           ),
                                       onTap: () {
-                                        _selectRoute(routeId, stopsList);
+                                        final pointsList =
+                                            routeData['points'] as List? ?? [];
+                                        _selectRoute(
+                                          routeId,
+                                          stopsList,
+                                          pointsList,
+                                        );
                                       },
                                     ),
                                   );
