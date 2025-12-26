@@ -24,6 +24,9 @@ class _DriverPageState extends State<DriverPage> {
   late final String _uid;
   late final Future<DocumentSnapshot> _userDocFuture;
   late final Stream<QuerySnapshot> _routesStream;
+  // Cache for preventing rebuild flicker
+  List<LatLng> _cachedPolylinePoints = [];
+  List<LatLng> _cachedInitialPoints = [];
 
   // Live vehicle position propagated to map without rebuilding whole page
   final ValueNotifier<LatLng?> _liveVehiclePos = ValueNotifier<LatLng?>(null);
@@ -109,6 +112,9 @@ class _DriverPageState extends State<DriverPage> {
       _selectedPassengerId = null;
       _selectedPassengerName = null;
       _showChat = false;
+      // Clear cache on route change
+      _cachedPolylinePoints = [];
+      _cachedInitialPoints = [];
       // Reset any running animation when a new route is selected
       _stopRouteAnimation();
     });
@@ -364,9 +370,9 @@ class _DriverPageState extends State<DriverPage> {
           ),
         ],
       ),
+      // ✅ TEK SCROLL WİDGET - Tüm sayfa scroll edilir
       body: Container(
         width: double.infinity,
-        height: double.infinity,
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             colors: [Color(0xFF00C6FF), Color(0xFF0072FF)],
@@ -374,157 +380,158 @@ class _DriverPageState extends State<DriverPage> {
             end: Alignment.bottomCenter,
           ),
         ),
-        child: Column(
-          children: [
-            // Live location stream - listen for driver's vehicle location and pass
-            // it to the map so the vehicle is shown in real time.
-            Expanded(
-              flex: 3,
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('live_locations')
-                    .where('driverUid', isEqualTo: _uid)
-                    .snapshots(),
-                builder: (context, liveSnap) {
-                  LatLng? livePos;
-                  if (liveSnap.hasData && liveSnap.data!.docs.isNotEmpty) {
-                    final doc = liveSnap.data!.docs.first;
-                    final data = doc.data() as Map<String, dynamic>;
-                    final pos = data['position'];
-                    if (pos != null && pos is GeoPoint) {
-                      livePos = LatLng(pos.latitude, pos.longitude);
-                    }
-                  }
-
-                  // Convert route points to LatLng for the polyline
-                  final routePolylinePoints = _routePoints
-                      .whereType<Map<String, dynamic>>()
-                      .map((point) {
-                        try {
-                          final pos = point['position'];
-                          if (pos != null && pos is GeoPoint) {
-                            return LatLng(pos.latitude, pos.longitude);
-                          }
-                          final lat = point['lat'];
-                          final lon = point['lon'];
-                          if (lat != null && lon != null) {
-                            return LatLng(
-                              (lat as num).toDouble(),
-                              (lon as num).toDouble(),
-                            );
-                          }
-                        } catch (_) {}
-                        return null;
-                      })
-                      .whereType<LatLng>()
-                      .toList();
-
-                  // Safely compute initial points and map center to avoid
-                  // calling `.first` on an empty iterable (which throws).
-                  // Support both old format (position: GeoPoint) and new format (lat/lon).
-                  final initialPoints = _selectedStops
-                      .whereType<Map<String, dynamic>>()
-                      .map((stop) {
-                        try {
-                          // Try old format: position as GeoPoint
-                          final pos = stop['position'];
-                          if (pos != null && pos is GeoPoint) {
-                            return LatLng(pos.latitude, pos.longitude);
-                          }
-                          // Try new format: lat and lon as direct fields
-                          final lat = stop['lat'];
-                          final lon = stop['lon'];
-                          if (lat != null && lon != null) {
-                            return LatLng(
-                              (lat as num).toDouble(),
-                              (lon as num).toDouble(),
-                            );
-                          }
-                        } catch (_) {}
-                        return null;
-                      })
-                      .whereType<LatLng>()
-                      .toList();
-
-                  debugPrint(
-                    '[DriverPage.SharedMap] initialPoints count: ${initialPoints.length}',
-                  );
-
-                  LatLng? computedCenter;
-                  if (livePos != null) {
-                    computedCenter = livePos;
-                  } else if (initialPoints.isNotEmpty) {
-                    computedCenter = initialPoints.first;
-                  } else {
-                    computedCenter = null;
-                  }
-
-                  // If we are not animating, push Firestore live position
-                  if (!_isAnimating) {
-                    _liveVehiclePos.value = livePos;
-                  }
-
-                  return ValueListenableBuilder<LatLng?>(
-                    valueListenable: _liveVehiclePos,
-                    builder: (_, currentPos, __) {
-                      return Stack(
-                        children: [
-                          SharedMap(
-                            key: _mapKey,
-                            initialPoints: initialPoints,
-                            initialPolylinePoints:
-                                routePolylinePoints.isNotEmpty
-                                ? routePolylinePoints
-                                : null,
-                            // Avoid recentering during animation to prevent flicker
-                            initialCenter: _isAnimating ? null : computedCenter,
-                            livePosition: currentPos,
-                          ),
-                          // Chat toggle button
-                          if (_selectedPassengerId != null)
-                            Positioned(
-                              bottom: 16,
-                              left: 16,
-                              child: FloatingActionButton.extended(
-                                onPressed: () {
-                                  setState(() {
-                                    _showChat = !_showChat;
-                                  });
-                                },
-                                icon: const Icon(Icons.chat),
-                                label: Text(
-                                  _showChat ? 'Chat Kapat' : 'Chat Aç',
-                                ),
-                                backgroundColor: _showChat
-                                    ? Colors.orange
-                                    : Colors.green,
-                                foregroundColor: Colors.white,
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-
-            // 🟦 CHAT PANEL (if passenger selected and chat is open)
-            if (_showChat && _selectedPassengerId != null)
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              // 🟦 HARİTA — SABİT YÜKSEKLİKTE, SCROLL İLE KAYBOLUR
+              // Live location stream - listen for driver's vehicle location and pass
+              // it to the map so the vehicle is shown in real time.
               SizedBox(
-                height: 200,
-                child: ChatPanel(
-                  routeId: _selectedRouteId ?? '',
-                  otherUserId: _selectedPassengerId ?? '',
-                  otherUserName: _selectedPassengerName ?? 'Yolcu',
-                  currentUserRole: 'driver',
-                  currentUserName: _currentDriverName,
+                height: 360, // ✅ Sabit yükseklik (harita scroll ile kaybolacak)
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('live_locations')
+                      .where('driverUid', isEqualTo: _uid)
+                      .snapshots(),
+                  builder: (context, liveSnap) {
+                    LatLng? livePos;
+                    if (liveSnap.hasData && liveSnap.data!.docs.isNotEmpty) {
+                      final doc = liveSnap.data!.docs.first;
+                      final data = doc.data() as Map<String, dynamic>;
+                      final pos = data['position'];
+                      if (pos != null && pos is GeoPoint) {
+                        livePos = LatLng(pos.latitude, pos.longitude);
+                      }
+                    }
+
+                    // Convert route points to LatLng for the polyline
+                    // ✅ Cache to prevent rebuild flicker
+                    if (_routePoints.isNotEmpty &&
+                        _cachedPolylinePoints.isEmpty) {
+                      _cachedPolylinePoints = _routePoints
+                          .whereType<Map<String, dynamic>>()
+                          .map((point) {
+                            try {
+                              final pos = point['position'];
+                              if (pos != null && pos is GeoPoint) {
+                                return LatLng(pos.latitude, pos.longitude);
+                              }
+                              final lat = point['lat'];
+                              final lon = point['lon'];
+                              if (lat != null && lon != null) {
+                                return LatLng(
+                                  (lat as num).toDouble(),
+                                  (lon as num).toDouble(),
+                                );
+                              }
+                            } catch (_) {}
+                            return null;
+                          })
+                          .whereType<LatLng>()
+                          .toList();
+                    }
+                    final routePolylinePoints = _cachedPolylinePoints;
+
+                    // Safely compute initial points and map center to avoid
+                    // calling `.first` on an empty iterable (which throws).
+                    // Support both old format (position: GeoPoint) and new format (lat/lon).
+                    // ✅ Cache to prevent rebuild flicker
+                    if (_selectedStops.isNotEmpty &&
+                        _cachedInitialPoints.isEmpty) {
+                      _cachedInitialPoints = _selectedStops
+                          .whereType<Map<String, dynamic>>()
+                          .map((stop) {
+                            try {
+                              // Try old format: position as GeoPoint
+                              final pos = stop['position'];
+                              if (pos != null && pos is GeoPoint) {
+                                return LatLng(pos.latitude, pos.longitude);
+                              }
+                              // Try new format: lat and lon as direct fields
+                              final lat = stop['lat'];
+                              final lon = stop['lon'];
+                              if (lat != null && lon != null) {
+                                return LatLng(
+                                  (lat as num).toDouble(),
+                                  (lon as num).toDouble(),
+                                );
+                              }
+                            } catch (_) {}
+                            return null;
+                          })
+                          .whereType<LatLng>()
+                          .toList();
+                    }
+                    final initialPoints = _cachedInitialPoints;
+
+                    debugPrint(
+                      '[DriverPage.SharedMap] initialPoints count: ${initialPoints.length}',
+                    );
+
+                    LatLng? computedCenter;
+                    if (livePos != null) {
+                      computedCenter = livePos;
+                    } else if (initialPoints.isNotEmpty) {
+                      computedCenter = initialPoints.first;
+                    } else {
+                      computedCenter = null;
+                    }
+
+                    // If we are not animating, push Firestore live position
+                    if (!_isAnimating) {
+                      _liveVehiclePos.value = livePos;
+                    }
+
+                    return ValueListenableBuilder<LatLng?>(
+                      valueListenable: _liveVehiclePos,
+                      builder: (_, currentPos, __) {
+                        return Stack(
+                          children: [
+                            SharedMap(
+                              key: _mapKey,
+                              initialPoints: initialPoints,
+                              initialPolylinePoints:
+                                  routePolylinePoints.isNotEmpty
+                                  ? routePolylinePoints
+                                  : null,
+                              // Avoid recentering during animation to prevent flicker
+                              initialCenter: _isAnimating
+                                  ? null
+                                  : computedCenter,
+                              livePosition: currentPos,
+                            ),
+                            // Chat toggle button
+                            if (_selectedPassengerId != null)
+                              Positioned(
+                                bottom: 16,
+                                left: 16,
+                                child: FloatingActionButton.extended(
+                                  onPressed: () {
+                                    setState(() {
+                                      _showChat = !_showChat;
+                                    });
+                                  },
+                                  icon: const Icon(Icons.chat),
+                                  label: Text(
+                                    _showChat ? 'Chat Kapat' : 'Chat Aç',
+                                  ),
+                                  backgroundColor: _showChat
+                                      ? Colors.orange
+                                      : Colors.green,
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    );
+                  },
                 ),
               ),
 
-            Expanded(
-              flex: 2,
-              child: FutureBuilder<DocumentSnapshot>(
+              // 🟦 ROTA LİSTESİ VE SÜRÜCÜ BİLGİSİ
+              // ✅ Expanded YOK - Column içinde normal widget
+              FutureBuilder<DocumentSnapshot>(
                 future: _userDocFuture,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
@@ -574,6 +581,55 @@ class _DriverPageState extends State<DriverPage> {
                           ),
                         if (_selectedStops.length >= 2)
                           const SizedBox(height: 8),
+
+                        // 🟦 Mesajlaşma Bölümü (seçili yolcu varsa) — Rota butonunun hemen altında
+                        if (_showChat && _selectedPassengerId != null)
+                          Card(
+                            elevation: 3,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8.0),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.chat_bubble,
+                                        color: Colors.green,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _selectedPassengerName ?? 'Yolcu',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    height: 240,
+                                    child: ChatPanel(
+                                      routeId: _selectedRouteId ?? '',
+                                      otherUserId: _selectedPassengerId ?? '',
+                                      otherUserName:
+                                          _selectedPassengerName ?? 'Yolcu',
+                                      currentUserRole: 'driver',
+                                      currentUserName: _currentDriverName,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+
                         Card(
                           elevation: 4,
                           shape: RoundedRectangleBorder(
@@ -608,151 +664,150 @@ class _DriverPageState extends State<DriverPage> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Expanded(
-                          child: StreamBuilder<QuerySnapshot>(
-                            stream: _routesStream,
-                            builder: (context, routeSnap) {
-                              if (routeSnap.connectionState ==
-                                  ConnectionState.waiting) {
-                                return const Center(
-                                  child: CircularProgressIndicator(),
-                                );
-                              }
-                              if (routeSnap.hasError) {
-                                return Center(
-                                  child: Text(
-                                    'Hata: ${routeSnap.error}',
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                );
-                              }
-
-                              // Filter routes: driver_id == uid OR documentId in routeIds
-                              final routeIdSet = <String>{};
-                              final routeIds =
-                                  data['routeIds'] as List<dynamic>?;
-                              if (routeIds != null) {
-                                routeIdSet.addAll(routeIds.whereType<String>());
-                              }
-
-                              debugPrint(
-                                '[DriverPage] User routeIds: $routeIds, set: $routeIdSet',
+                        // ✅ shrinkWrap + NeverScrollableScrollPhysics - Ana scroll'a izin ver
+                        StreamBuilder<QuerySnapshot>(
+                          stream: _routesStream,
+                          builder: (context, routeSnap) {
+                            if (routeSnap.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: CircularProgressIndicator(),
                               );
+                            }
+                            if (routeSnap.hasError) {
+                              return Center(
+                                child: Text(
+                                  'Hata: ${routeSnap.error}',
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              );
+                            }
 
-                              final filteredDocs = (routeSnap.data?.docs ?? [])
-                                  .where((doc) {
-                                    final docData =
-                                        doc.data() as Map<String, dynamic>;
-                                    final driverId =
-                                        docData['driver_id'] as String?;
-                                    final isDriver = driverId == _uid;
-                                    final isInRouteIds = routeIdSet.contains(
-                                      doc.id,
-                                    );
-                                    debugPrint(
-                                      '[DriverPage] Route ${doc.id}: driverId=$driverId, isDriver=$isDriver, isInRouteIds=$isInRouteIds',
-                                    );
-                                    return isDriver || isInRouteIds;
-                                  })
-                                  .toList();
+                            // Filter routes: driver_id == uid OR documentId in routeIds
+                            final routeIdSet = <String>{};
+                            final routeIds = data['routeIds'] as List<dynamic>?;
+                            if (routeIds != null) {
+                              routeIdSet.addAll(routeIds.whereType<String>());
+                            }
 
-                              if (filteredDocs.isEmpty) {
-                                return const Center(
-                                  child: Text(
-                                    'Rota bulunamadı.',
-                                    style: TextStyle(color: Colors.white70),
-                                  ),
-                                );
+                            debugPrint(
+                              '[DriverPage] User routeIds: $routeIds, set: $routeIdSet',
+                            );
+
+                            final filteredDocs = (routeSnap.data?.docs ?? [])
+                                .where((doc) {
+                                  final docData =
+                                      doc.data() as Map<String, dynamic>;
+                                  final driverId =
+                                      docData['driver_id'] as String?;
+                                  final isDriver = driverId == _uid;
+                                  final isInRouteIds = routeIdSet.contains(
+                                    doc.id,
+                                  );
+                                  debugPrint(
+                                    '[DriverPage] Route ${doc.id}: driverId=$driverId, isDriver=$isDriver, isInRouteIds=$isInRouteIds',
+                                  );
+                                  return isDriver || isInRouteIds;
+                                })
+                                .toList();
+
+                            if (filteredDocs.isEmpty) {
+                              return const Center(
+                                child: Text(
+                                  'Rota bulunamadı.',
+                                  style: TextStyle(color: Colors.white70),
+                                ),
+                              );
+                            }
+
+                            final allRoutes = filteredDocs.toList();
+                            allRoutes.sort((a, b) {
+                              final aData = a.data() as Map<String, dynamic>;
+                              final bData = b.data() as Map<String, dynamic>;
+                              final aCreatedAt =
+                                  aData['createdAt'] as Timestamp?;
+                              final bCreatedAt =
+                                  bData['createdAt'] as Timestamp?;
+
+                              if (aCreatedAt == null && bCreatedAt == null) {
+                                return 0;
                               }
+                              if (aCreatedAt == null) return 1;
+                              if (bCreatedAt == null) return -1;
+                              return bCreatedAt.compareTo(aCreatedAt);
+                            });
 
-                              final allRoutes = filteredDocs.toList();
-                              allRoutes.sort((a, b) {
-                                final aData = a.data() as Map<String, dynamic>;
-                                final bData = b.data() as Map<String, dynamic>;
-                                final aCreatedAt =
-                                    aData['createdAt'] as Timestamp?;
-                                final bCreatedAt =
-                                    bData['createdAt'] as Timestamp?;
+                            // ✅ shrinkWrap: true, physics: NeverScrollable
+                            return ListView.builder(
+                              shrinkWrap: true, // ✅ İçerik kadar yer kapla
+                              physics:
+                                  const NeverScrollableScrollPhysics(), // ✅ Kendi scroll etme
+                              itemCount: allRoutes.length,
+                              itemBuilder: (context, index) {
+                                final routeDoc = allRoutes[index];
+                                final routeData =
+                                    routeDoc.data() as Map<String, dynamic>;
+                                final routeId = routeDoc.id;
 
-                                if (aCreatedAt == null && bCreatedAt == null) {
-                                  return 0;
-                                }
-                                if (aCreatedAt == null) return 1;
-                                if (bCreatedAt == null) return -1;
-                                return bCreatedAt.compareTo(aCreatedAt);
-                              });
+                                final name =
+                                    routeData['name'] as String? ??
+                                    'İsimsiz Rota';
+                                final stopsList =
+                                    routeData['stops'] as List? ?? [];
+                                final stops = stopsList.length;
+                                final isSelected = _selectedRouteId == routeId;
 
-                              return ListView.builder(
-                                itemCount: allRoutes.length,
-                                itemBuilder: (context, index) {
-                                  final routeDoc = allRoutes[index];
-                                  final routeData =
-                                      routeDoc.data() as Map<String, dynamic>;
-                                  final routeId = routeDoc.id;
+                                // Get passengers from stops
+                                final passengerStops = (stopsList as List)
+                                    .whereType<Map<String, dynamic>>()
+                                    .where(
+                                      (s) => s['id'] != null && s['id'] != _uid,
+                                    )
+                                    .toList();
 
-                                  final name =
-                                      routeData['name'] as String? ??
-                                      'İsimsiz Rota';
-                                  final stopsList =
-                                      routeData['stops'] as List? ?? [];
-                                  final stops = stopsList.length;
-                                  final isSelected =
-                                      _selectedRouteId == routeId;
-
-                                  return Card(
-                                    elevation: isSelected ? 4 : 2,
-                                    margin: const EdgeInsets.symmetric(
-                                      vertical: 6.0,
+                                return Card(
+                                  elevation: isSelected ? 4 : 2,
+                                  margin: const EdgeInsets.symmetric(
+                                    vertical: 6.0,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  color: isSelected
+                                      ? Colors.blue.shade100
+                                      : Colors.white,
+                                  child: ExpansionTile(
+                                    leading: Icon(
+                                      Icons.route,
+                                      color: Colors.blue.shade600,
+                                      size: 20,
                                     ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    color: isSelected
-                                        ? Colors.blue.shade100
-                                        : Colors.white,
-                                    child: ListTile(
-                                      leading: Icon(
-                                        Icons.route,
-                                        color: Colors.blue.shade600,
-                                        size: 20,
+                                    title: Text(
+                                      name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
                                       ),
-                                      title: Text(
-                                        name,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
+                                    ),
+                                    subtitle: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.location_on,
+                                          size: 12,
+                                          color: Colors.orange.shade600,
                                         ),
-                                      ),
-                                      subtitle: Row(
-                                        children: [
-                                          Icon(
-                                            Icons.location_on,
-                                            size: 12,
-                                            color: Colors.orange.shade600,
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '$stops durak · ${passengerStops.length} yolcu',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
                                           ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            '$stops durak',
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      trailing: Icon(
-                                        Icons.arrow_forward_ios,
-                                        size: 14,
-                                        color: Colors.grey.shade400,
-                                      ),
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                            horizontal: 12.0,
-                                            vertical: 4.0,
-                                          ),
-                                      onTap: () {
+                                        ),
+                                      ],
+                                    ),
+                                    onExpansionChanged: (expanded) {
+                                      if (expanded) {
                                         final pointsList =
                                             routeData['points'] as List? ?? [];
                                         _selectRoute(
@@ -760,21 +815,103 @@ class _DriverPageState extends State<DriverPage> {
                                           stopsList,
                                           pointsList,
                                         );
-                                      },
-                                    ),
-                                  );
-                                },
-                              );
-                            },
-                          ),
+                                      }
+                                    },
+                                    children: [
+                                      if (isSelected &&
+                                          passengerStops.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.all(12.0),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              const Text(
+                                                'Alınacak Yolcular',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              ...passengerStops.map((stop) {
+                                                final passengerId =
+                                                    stop['id'] as String?;
+                                                final passengerName =
+                                                    stop['name'] ?? 'Yolcu';
+                                                return Card(
+                                                  margin: const EdgeInsets.only(
+                                                    bottom: 8,
+                                                  ),
+                                                  child: ListTile(
+                                                    dense: true,
+                                                    leading: CircleAvatar(
+                                                      backgroundColor:
+                                                          Colors.blue,
+                                                      radius: 16,
+                                                      child: const Icon(
+                                                        Icons.person,
+                                                        size: 16,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                    title: Text(
+                                                      passengerName,
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                    subtitle: Text(
+                                                      passengerId != null
+                                                          ? 'ID: ${passengerId.substring(0, passengerId.length.clamp(0, 8))}${passengerId.length > 8 ? '...' : ''}'
+                                                          : 'ID: bilinmiyor',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        color: Colors.grey,
+                                                      ),
+                                                    ),
+                                                    trailing: IconButton(
+                                                      icon: const Icon(
+                                                        Icons.chat_bubble,
+                                                        color: Colors.green,
+                                                        size: 20,
+                                                      ),
+                                                      onPressed: () {
+                                                        if (passengerId !=
+                                                            null) {
+                                                          _selectPassenger(
+                                                            passengerId,
+                                                            passengerName,
+                                                          );
+                                                          setState(() {
+                                                            _showChat = true;
+                                                          });
+                                                        }
+                                                      },
+                                                      tooltip: 'Mesaj Gönder',
+                                                    ),
+                                                  ),
+                                                );
+                                              }).toList(),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            );
+                          },
                         ),
                       ],
                     ),
                   );
                 },
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
