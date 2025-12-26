@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'admin/admin_page.dart';
 import 'user_page.dart';
 import 'driver_page.dart';
+import 'parent_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -74,8 +75,9 @@ class _LoginPageState extends State<LoginPage> {
           MaterialPageRoute(builder: (_) => const DriverPage()),
         );
       } else if (role == 'parent') {
-        _show("Veli Sayfası henüz hazır değil"); // Deferred
-        // TODO: Navigate to ParentPage
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const ParentPage()),
+        );
       } else {
         Navigator.of(
           context,
