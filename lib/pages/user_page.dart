@@ -870,6 +870,7 @@ class _UserPageState extends State<UserPage> {
                           ? _cachedPolylinePoints
                           : null,
                       livePositionNotifier: _vehiclePositionNotifier,
+                      autoCalculateRoute: false, // ✅ Saved route only
                     ),
                   ),
                   // ETA overlay updated via ValueNotifier

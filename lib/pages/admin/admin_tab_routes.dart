@@ -85,7 +85,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
      widget.mapController.setOnTap?.call((_) {});
      widget.mapController.setSelectedMarker?.call(null);
      widget.mapController.setAutoCalculateRoute?.call(true); // Routes needs calculation
-     widget.mapController.setPointLabels?.call(['Başlangıç', 'Bitiş']); // Simplified or empty
+     widget.mapController.setPointLabels?.call([]); // Pass empty list to allow dynamic labels or no labels
      widget.mapController.setOnMarkerTap?.call((i,p){});
 
     if (points.isNotEmpty) {
@@ -499,7 +499,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
               );
             }).toList(),
             onChanged: (val) {
-               setState(() => _selectedDriverId = val);
+               setState(() {
+                 _selectedDriverId = val;
+                 _editingRoutePolyline = [];
+               });
                _pushMapState();
             }
           ),
@@ -518,7 +521,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
               );
             }).toList(),
             onChanged: (val) {
-               setState(() => _selectedStationId = val);
+               setState(() {
+                 _selectedStationId = val;
+                 _editingRoutePolyline = [];
+               });
                _pushMapState();
             }
           ),
@@ -546,6 +552,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
                       } else {
                         _selectedUserIds.remove(e.key);
                       }
+                      _editingRoutePolyline = []; // Clear static polyline
                     });
                     _pushMapState();
                   } : null, 

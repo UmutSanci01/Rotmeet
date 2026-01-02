@@ -74,23 +74,29 @@ class _ChatPanelState extends State<ChatPanel> {
           curve: Curves.easeOut,
         );
       }
-
-      // Scroll to bottom after sending
-      Future.delayed(const Duration(milliseconds: 100), () {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-          );
-        }
-      });
     } catch (e) {
       print('[ChatPanel] ❌ Mesaj gönderme hatası: $e');
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Mesaj gönderilemedi: $e')));
+    }
+  }
+
+  late Stream<List<Map<String, dynamic>>> _messagesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _messagesStream = _getMessagesStream();
+  }
+
+  @override
+  void didUpdateWidget(ChatPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.routeId != oldWidget.routeId || 
+        widget.otherUserId != oldWidget.otherUserId) {
+      _messagesStream = _getMessagesStream();
     }
   }
 
@@ -296,7 +302,7 @@ class _ChatPanelState extends State<ChatPanel> {
           // Messages list
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: _getMessagesStream(),
+              stream: _messagesStream,
               builder: (context, snapshot) {
                 print(
                   '[ChatPanel] 📨 Stream state: ${snapshot.connectionState}',

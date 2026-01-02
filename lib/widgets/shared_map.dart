@@ -157,7 +157,10 @@ class SharedMapState extends State<SharedMap> {
     // Disable route calculation if explicitly non-editable and initial points provided,
     // or if the user requested to strictly use points array.
     // For now, if we have initialPolylinePoints, we assume the route is already set and shouldn't be recalculated.
-    if ((widget.initialPolylinePoints != null && widget.initialPolylinePoints!.isNotEmpty) || !widget.autoCalculateRoute) return;
+    // Disable route calculation only if autoCalculateRoute is false.
+    // We ignore initialPolylinePoints here because if calculateRoute is called explicitly (or via auto-calc),
+    // it implies we want to overwrite the initial/static route.
+    if (!widget.autoCalculateRoute) return;
     
     if (_points.length < 2) return;
     try {
