@@ -83,6 +83,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
      
      // 3. Clear tap handler (Routes tab doesn't use map tap currently)
      widget.mapController.setOnTap?.call((_) {});
+     widget.mapController.setSelectedMarker?.call(null);
+     widget.mapController.setAutoCalculateRoute?.call(true); // Routes needs calculation
+     widget.mapController.setPointLabels?.call(['Başlangıç', 'Bitiş']); // Simplified or empty
+     widget.mapController.setOnMarkerTap?.call((i,p){});
 
     if (points.isNotEmpty) {
       widget.mapController.fitBounds?.call(points);

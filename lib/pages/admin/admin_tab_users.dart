@@ -103,7 +103,11 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
 
     // 3. Update Markers & Labels & Clear Polyline
     widget.mapController.setMarkers?.call(markers);
-    widget.mapController.setPolyline?.call([]); // Clear route lines from other tab
+    widget.mapController.setPolyline?.call([]); // Clear route lines
+    widget.mapController.setPointLabels?.call([]); // Clear labels from other tabs
+    widget.mapController.setSelectedMarker?.call(null); // Clear selected marker from other tabs
+    widget.mapController.setAutoCalculateRoute?.call(false); // Ensure defaults
+    widget.mapController.setOnMarkerTap?.call((index, point) {}); // Clear marker tap logic
   }
 
 
