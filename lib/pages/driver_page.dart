@@ -6,6 +6,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 import 'login_page.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
 
 class DriverPage extends StatefulWidget {
   const DriverPage({super.key});
@@ -105,6 +107,16 @@ class _DriverPageState extends State<DriverPage> {
     if (stops != null && stops.isNotEmpty) {
       debugPrint('[DriverPage] First stop: ${stops.first}');
     }
+    // Prevent stopping animation if re-selecting the same route
+    if (_selectedRouteId == routeId) {
+       // Just update visible info but keep animation state
+       setState(() {
+          _selectedStops = stops ?? [];
+          _routePoints = points ?? [];
+       });
+       return;
+    }
+
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
@@ -119,58 +131,8 @@ class _DriverPageState extends State<DriverPage> {
       _stopRouteAnimation();
     });
 
-    // Show passengers dialog
-    if (stops != null && stops.isNotEmpty) {
-      final passengerStops = (stops as List)
-          .whereType<Map<String, dynamic>>()
-          .where((s) => s['id'] != null && s['id'] != _uid)
-          .toList();
-
-      if (passengerStops.isNotEmpty) {
-        Future.delayed(const Duration(milliseconds: 300), () {
-          if (!mounted) return;
-          showDialog(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('Yolcuları Seç'),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: passengerStops.length,
-                  itemBuilder: (ctx, idx) {
-                    final stop = passengerStops[idx];
-                    final passengerId = stop['id'] as String?;
-                    final passengerName = stop['name'] ?? 'Yolcu ${idx + 1}';
-
-                    return ListTile(
-                      leading: const Icon(Icons.person, color: Colors.blue),
-                      title: Text(passengerName),
-                      subtitle: Text('ID: ${passengerId?.substring(0, 8)}...'),
-                      trailing: const Icon(Icons.chat, color: Colors.green),
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        if (passengerId != null) {
-                          _selectPassenger(passengerId, passengerName);
-                        }
-                      },
-                    );
-                  },
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                  },
-                  child: const Text('Kapat'),
-                ),
-              ],
-            ),
-          );
-        });
-      }
-    }
+    // Show passengers dialog removed as per request
+    // if (stops != null && stops.isNotEmpty) { ... }
   }
 
   void _selectPassenger(String passengerId, String passengerName) {
@@ -273,7 +235,7 @@ class _DriverPageState extends State<DriverPage> {
     _animTimer = Timer.periodic(tick, (t) async {
       if (_animIndex >= _animPath.length - 1) {
         // Arrived at end
-        _stopRouteAnimation();
+        _stopRouteAnimation(finished: true);
         return;
       }
 
@@ -336,7 +298,7 @@ class _DriverPageState extends State<DriverPage> {
     });
   }
 
-  void _stopRouteAnimation() {
+  void _stopRouteAnimation({bool finished = false}) {
     _animTimer?.cancel();
     _animTimer = null;
     setState(() {
@@ -356,6 +318,135 @@ class _DriverPageState extends State<DriverPage> {
     } catch (e) {
       debugPrint('[DriverPage] Failed to delete live_locations: $e');
     }
+
+    if (finished) {
+       // Automatically complete the route without dialog
+       _completeRoute();
+    }
+  }
+
+  Future<void> _showFinishRouteDialog() async {
+    if (!mounted) return;
+    
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rota Tamamlandı'),
+        content: const Text('Rota tamamlandı olarak işaretlensin mi?'),
+        actions: [
+           TextButton(
+             onPressed: () => Navigator.pop(context, false),
+             child: const Text('Hayır'),
+           ),
+           TextButton(
+             onPressed: () => Navigator.pop(context, true),
+             child: const Text('Evet, Tamamla'),
+           ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _completeRoute();
+    }
+  }
+
+  Future<void> _completeRoute() async {
+     if (_selectedRouteId == null) return;
+     
+     try {
+       // 1. Add to routes_finished
+       await FirebaseFirestore.instance.collection('routes_finished').add({
+         'routeId': _selectedRouteId,
+         'driverId': _uid,
+         'completedAt': FieldValue.serverTimestamp(),
+       });
+
+       // 2. Check original route for is_collection
+       final routeDoc = await FirebaseFirestore.instance.collection('routes').doc(_selectedRouteId).get();
+       if (routeDoc.exists) {
+          final data = routeDoc.data();
+          final isCollection = data?['is_collection'] == true; // Fixed field name
+          
+          if (isCollection) {
+             // 3. Create redistribution route (Reverse order)
+             final stops = List.from(data?['stops'] ?? []);
+             
+             // Reverse stops for distribution (School -> Home)
+             final reversedStops = stops.reversed.toList();
+             
+             List<Map<String, dynamic>> calculatedPoints = [];
+
+             // 3a. Calculate the route path immediately using OSRM
+             if (reversedStops.length >= 2) {
+                try {
+                  final stopLatLngs = _stopsToLatLngs(reversedStops);
+                  final coords = stopLatLngs
+                      .map((p) => '${p.longitude},${p.latitude}')
+                      .join(';');
+                  
+                  final url = Uri.parse(
+                    'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson',
+                  );
+                  
+                  final res = await http.get(url).timeout(const Duration(seconds: 10));
+                  if (res.statusCode == 200) {
+                    final body = json.decode(res.body) as Map<String, dynamic>;
+                    if (body.containsKey('routes') && (body['routes'] as List).isNotEmpty) {
+                      final geo = body['routes'][0]['geometry'];
+                      if (geo != null && geo is Map && geo['coordinates'] is List) {
+                         final coordsList = geo['coordinates'] as List;
+                         // Convert [lon, lat] list to [{"lat": ..., "lon": ...}] map list for Firestore
+                         calculatedPoints = coordsList.map<Map<String, dynamic>>((c) {
+                            return {
+                              'lat': (c[1] as num).toDouble(),
+                              'lon': (c[0] as num).toDouble(),
+                            };
+                         }).toList();
+                      }
+                    }
+                  }
+                } catch (e) {
+                   debugPrint('OSRM Calculation error during completion: $e');
+                   // If calculation fails, we leave calculatedPoints empty or could fallback to straight lines
+                   // But per requirement, we want to try OSRM.
+                }
+             }
+
+             final newRouteData = {
+               'name': '${data?['name']} (Dağıtım)',
+               'driver_id': _uid,
+               'stops': reversedStops,
+               'points': calculatedPoints, // Save the calculated path
+               'is_collection': false, // Avoid loop
+               'createdAt': FieldValue.serverTimestamp(),
+               'routeIds': data?['routeIds'], // Keep association with users if needed
+             };
+             
+             await FirebaseFirestore.instance.collection('routes').add(newRouteData);
+             
+             if (mounted) {
+               ScaffoldMessenger.of(context).showSnackBar(
+                 const SnackBar(content: Text('Dağıtım rotası oluşturuldu ve yeni yol hesaplandı.')),
+               );
+             }
+          }
+       }
+       
+       if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+             const SnackBar(content: Text('Rota tamamlandı.')),
+          );
+       }
+
+     } catch (e) {
+       debugPrint('Route completion error: $e');
+       if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+             SnackBar(content: Text('Hata: $e')),
+          );
+       }
+     }
   }
 
   @override
@@ -798,7 +889,7 @@ class _DriverPageState extends State<DriverPage> {
                                         ),
                                         const SizedBox(width: 4),
                                         Text(
-                                          '$stops durak · ${passengerStops.length} yolcu',
+                                          '${passengerStops.length} durak · ${passengerStops.length} yolcu',
                                           style: const TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w500,
@@ -834,65 +925,83 @@ class _DriverPageState extends State<DriverPage> {
                                                 ),
                                               ),
                                               const SizedBox(height: 8),
-                                              ...passengerStops.map((stop) {
-                                                final passengerId =
-                                                    stop['id'] as String?;
-                                                final passengerName =
-                                                    stop['name'] ?? 'Yolcu';
-                                                return Card(
-                                                  margin: const EdgeInsets.only(
-                                                    bottom: 8,
-                                                  ),
-                                                  child: ListTile(
-                                                    dense: true,
-                                                    leading: CircleAvatar(
-                                                      backgroundColor:
-                                                          Colors.blue,
-                                                      radius: 16,
-                                                      child: const Icon(
-                                                        Icons.person,
-                                                        size: 16,
-                                                        color: Colors.white,
+                                              ...passengerStops.asMap().entries.map((entry) {
+                                                final idx = entry.key;
+                                                final stop = entry.value;
+                                                
+                                                // Exclude last stop if it's likely the destination (and we have multiple stops)
+                                                // Assuming simple list: Start, Stop1, Stop2, End
+                                                if (passengerStops.length > 1 && idx == passengerStops.length - 1) {
+                                                  return const SizedBox.shrink();
+                                                }
+
+                                                final passengerId = stop['id'] as String?;
+                                                // final passengerName = stop['name'] ?? 'Yolcu';
+
+                                                if (passengerId == null) return const SizedBox.shrink();
+
+                                                return FutureBuilder<DocumentSnapshot>(
+                                                  future: FirebaseFirestore.instance.collection('users').doc(passengerId).get(),
+                                                  builder: (context, userSnap) {
+                                                    String displayName = 'Yolcu';
+                                                    if (userSnap.hasData && userSnap.data!.exists) {
+                                                      final uData = userSnap.data!.data() as Map<String, dynamic>;
+                                                      displayName = uData['name'] ?? 'Yolcu';
+                                                    } else if (stop['name'] != null) {
+                                                      displayName = stop['name'];
+                                                    }
+
+                                                    return Card(
+                                                      margin: const EdgeInsets.only(
+                                                        bottom: 8,
                                                       ),
-                                                    ),
-                                                    title: Text(
-                                                      passengerName,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        fontWeight:
-                                                            FontWeight.w600,
+                                                      child: ListTile(
+                                                        dense: true,
+                                                        leading: CircleAvatar(
+                                                          backgroundColor:
+                                                              Colors.blue,
+                                                          radius: 16,
+                                                          child: const Icon(
+                                                            Icons.person,
+                                                            size: 16,
+                                                            color: Colors.white,
+                                                          ),
+                                                        ),
+                                                        title: Text(
+                                                          displayName,
+                                                          style: const TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                          ),
+                                                        ),
+                                                        subtitle: Text(
+                                                          'ID: ${passengerId.substring(0, passengerId.length.clamp(0, 8))}...',
+                                                          style: const TextStyle(
+                                                            fontSize: 11,
+                                                            color: Colors.grey,
+                                                          ),
+                                                        ),
+                                                        trailing: IconButton(
+                                                          icon: const Icon(
+                                                            Icons.chat_bubble,
+                                                            color: Colors.green,
+                                                            size: 20,
+                                                          ),
+                                                          onPressed: () {
+                                                            _selectPassenger(
+                                                              passengerId,
+                                                              displayName,
+                                                            );
+                                                            setState(() {
+                                                              _showChat = true;
+                                                            });
+                                                          },
+                                                          tooltip: 'Mesaj Gönder',
+                                                        ),
                                                       ),
-                                                    ),
-                                                    subtitle: Text(
-                                                      passengerId != null
-                                                          ? 'ID: ${passengerId.substring(0, passengerId.length.clamp(0, 8))}${passengerId.length > 8 ? '...' : ''}'
-                                                          : 'ID: bilinmiyor',
-                                                      style: const TextStyle(
-                                                        fontSize: 11,
-                                                        color: Colors.grey,
-                                                      ),
-                                                    ),
-                                                    trailing: IconButton(
-                                                      icon: const Icon(
-                                                        Icons.chat_bubble,
-                                                        color: Colors.green,
-                                                        size: 20,
-                                                      ),
-                                                      onPressed: () {
-                                                        if (passengerId !=
-                                                            null) {
-                                                          _selectPassenger(
-                                                            passengerId,
-                                                            passengerName,
-                                                          );
-                                                          setState(() {
-                                                            _showChat = true;
-                                                          });
-                                                        }
-                                                      },
-                                                      tooltip: 'Mesaj Gönder',
-                                                    ),
-                                                  ),
+                                                    );
+                                                  }
                                                 );
                                               }).toList(),
                                             ],

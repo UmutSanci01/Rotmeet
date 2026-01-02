@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import '../login_page.dart';
 import 'admin_tab_users.dart';
 import 'admin_tab_routes.dart';
+import 'admin_tab_stations.dart';
 import 'admin_map_controller.dart';
 import '../../widgets/shared_map.dart';
 
@@ -26,12 +27,16 @@ class _AdminPageState extends State<AdminPage>
   List<LatLng> _markers = [];
   List<LatLng> _polyline = [];
   List<String> _pointLabels = [];
+
   Function(LatLng)? _onMapTap;
+  bool _autoCalculateRoute = true;
+  Function(int, LatLng)? _onMarkerTap;
+  LatLng? _selectedMarker;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     
     // Wire up the controller methods
     _mapParamsController.setMarkers = (markers) {
@@ -55,6 +60,15 @@ class _AdminPageState extends State<AdminPage>
     _mapParamsController.fitBounds = (points) {
       _mapKey.currentState?.fitBounds(points);
     };
+    _mapParamsController.setAutoCalculateRoute = (val) {
+      if (mounted) setState(() => _autoCalculateRoute = val);
+    };
+    _mapParamsController.setOnMarkerTap = (callback) {
+      if (mounted) setState(() => _onMarkerTap = callback);
+    };
+    _mapParamsController.setSelectedMarker = (marker) {
+      if (mounted) setState(() => _selectedMarker = marker);
+    };
   }
   
   @override
@@ -72,6 +86,7 @@ class _AdminPageState extends State<AdminPage>
           controller: _tabController,
           tabs: const [
             Tab(icon: Icon(Icons.person_add), text: "Kullanıcı İşlemleri"),
+            Tab(icon: Icon(Icons.store), text: "İstasyon İşlemleri"),
             Tab(icon: Icon(Icons.alt_route), text: "Güzergâh İşlemleri"),
           ],
         ),
@@ -102,8 +117,12 @@ class _AdminPageState extends State<AdminPage>
               initialPoints: _markers,
               initialPolylinePoints: _polyline,
               pointLabels: _pointLabels,
+
               autoCenter: false, // Don't auto-move on update. Let controller do explicit fits.
               onTap: _onMapTap,
+              autoCalculateRoute: _autoCalculateRoute,
+              onMarkerTap: _onMarkerTap,
+              selectedMarker: _selectedMarker,
             ),
           ),
           
@@ -117,10 +136,15 @@ class _AdminPageState extends State<AdminPage>
                   tabController: _tabController,
                   tabIndex: 0,
                 ),
-                AdminTabRoutes(
+                AdminTabStations(
                   mapController: _mapParamsController,
                   tabController: _tabController,
                   tabIndex: 1,
+                ),
+                AdminTabRoutes(
+                  mapController: _mapParamsController,
+                  tabController: _tabController,
+                  tabIndex: 2,
                 ),
               ],
             ),

@@ -66,6 +66,14 @@ class _ChatPanelState extends State<ChatPanel> {
       print('[ChatPanel] ✅ Mesaj başarıyla gönderildi! Doc ID: ${docRef.id}');
 
       _messageController.clear();
+      // Force scroll to bottom (position 0 in reverse list)
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
 
       // Scroll to bottom after sending
       Future.delayed(const Duration(milliseconds: 100), () {
@@ -330,9 +338,16 @@ class _ChatPanelState extends State<ChatPanel> {
 
                 // Schedule scroll to bottom after build
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (_scrollController.hasClients &&
-                      _scrollController.position.maxScrollExtent > 0) {
-                    _scrollController.jumpTo(0);
+                  if (_scrollController.hasClients) {
+                    // Only jump if we are close to the bottom (newest messages)
+                    // With reverse: true, offset 0 is the bottom.
+                    if (_scrollController.offset < 100) {
+                      _scrollController.animateTo(
+                        0,
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeOut,
+                      );
+                    }
                   }
                 });
 

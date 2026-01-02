@@ -41,7 +41,13 @@ class SharedMap extends StatefulWidget {
     this.pointLabels,
     this.markerBuilder,
     this.autoCenter = true,
+    this.livePositionNotifier,
+    this.onMarkerTap,
+    this.autoCalculateRoute = true,
   });
+
+  final bool autoCalculateRoute;
+  final void Function(int index, LatLng point)? onMarkerTap;
 
   final bool autoCenter;
 
@@ -50,6 +56,9 @@ class SharedMap extends StatefulWidget {
   /// Custom builder for markers. If provided, overrides default marker rendering.
   /// Returns the widget to be displayed inside the Marker.
   final Widget Function(BuildContext context, int index, LatLng point)? markerBuilder;
+  
+  /// Notifier for real-time single vehicle position updates without rebuilding the map
+  final ValueListenable<LatLng?>? livePositionNotifier;
 
   @override
   State<SharedMap> createState() => SharedMapState();
@@ -145,6 +154,11 @@ class SharedMapState extends State<SharedMap> {
   }
 
   Future<void> calculateRoute() async {
+    // Disable route calculation if explicitly non-editable and initial points provided,
+    // or if the user requested to strictly use points array.
+    // For now, if we have initialPolylinePoints, we assume the route is already set and shouldn't be recalculated.
+    if ((widget.initialPolylinePoints != null && widget.initialPolylinePoints!.isNotEmpty) || !widget.autoCalculateRoute) return;
+    
     if (_points.length < 2) return;
     try {
       // OSRM expects lon,lat pairs
@@ -293,12 +307,15 @@ class SharedMapState extends State<SharedMap> {
                               point: _points[i],
                               width: 60,
                               height: 60,
-                              child: GestureDetector(
-                                onLongPress: widget.editable
-                                    ? () {
-                                        setState(() => _points.removeAt(i));
-                                      }
-                                    : null,
+                                child: GestureDetector(
+                                    onTap: () {
+                                      widget.onMarkerTap?.call(i, _points[i]);
+                                    },
+                                    onLongPress: widget.editable
+                                        ? () {
+                                            setState(() => _points.removeAt(i));
+                                          }
+                                        : null,
                                 child: widget.markerBuilder != null
                                     ? widget.markerBuilder!(context, i, _points[i])
                                     : Column(
@@ -362,7 +379,7 @@ class SharedMapState extends State<SharedMap> {
                       ),
 
                       // live vehicle markers: prefer `livePositions` (multiple),
-                      // otherwise fall back to single `livePosition`.
+                      // otherwise check `livePositionNotifier`, finally `livePosition`.
                       if ((widget.livePositions?.isNotEmpty ?? false))
                         MarkerLayer(
                           markers: widget.livePositions!
@@ -390,6 +407,37 @@ class SharedMapState extends State<SharedMap> {
                               )
                               .toList(),
                         )
+                      else if (widget.livePositionNotifier != null)
+                         ValueListenableBuilder<LatLng?>(
+                           valueListenable: widget.livePositionNotifier!,
+                           builder: (context, pos, child) {
+                             if (pos == null) return const SizedBox.shrink();
+                             return MarkerLayer(
+                               markers: [
+                                 Marker(
+                                   point: pos,
+                                   width: 48,
+                                   height: 48,
+                                   child: Container(
+                                     decoration: BoxDecoration(
+                                       color: Colors.black,
+                                       shape: BoxShape.circle,
+                                       boxShadow: const [
+                                         BoxShadow(color: Colors.black26, blurRadius: 4),
+                                       ],
+                                     ),
+                                     padding: const EdgeInsets.all(6),
+                                     child: const Icon(
+                                       Icons.directions_car,
+                                       color: Colors.yellow,
+                                       size: 18,
+                                     ),
+                                   ),
+                                 ),
+                               ],
+                             );
+                           },
+                         )
                       else if (widget.livePosition != null)
                         MarkerLayer(
                           markers: [

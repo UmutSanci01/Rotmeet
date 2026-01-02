@@ -8,4 +8,7 @@ class AdminMapController {
   Function(List<String> labels)? setPointLabels;
   Future<void> Function()? calculateRoute;
   List<LatLng> Function()? getRoutePolyline;
+  Function(bool)? setAutoCalculateRoute;
+  Function(Function(int index, LatLng point))? setOnMarkerTap;
+  Function(LatLng?)? setSelectedMarker;
 }
