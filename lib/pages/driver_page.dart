@@ -101,12 +101,20 @@ class _DriverPageState extends State<DriverPage> {
     List<dynamic>? stops,
     List<dynamic>? points,
   ) {
-    debugPrint(
-      '[DriverPage] Selected route: $routeId, stops count: ${stops?.length ?? 0}',
-    );
+    debugPrint('[DriverPage] 📍 Rota seçimi:');
+    debugPrint('  Route ID: $routeId');
+    debugPrint('  🛑 Stops: ${stops?.length ?? 0} adet');
+    debugPrint('  🛣️ Points (kayıtlı rota): ${points?.length ?? 0} adet');
+    
     if (stops != null && stops.isNotEmpty) {
       debugPrint('[DriverPage] First stop: ${stops.first}');
     }
+    
+    // ⚠️ Uyarı: Points boş ise
+    if (points == null || (points as List).isEmpty) {
+      debugPrint('[DriverPage] ⚠️ Uyarı: Rota parametrelerinde points bulunamadı (Fallback: düz çizgiler)');
+    }
+    
     // Prevent stopping animation if re-selecting the same route
     if (_selectedRouteId == routeId) {
        // Just update visible info but keep animation state
@@ -172,32 +180,53 @@ class _DriverPageState extends State<DriverPage> {
   }
 
   Future<void> _prepareAnimPath() async {
-    // Prefer the polyline from the map (road-following via OSRM)
-    final mapState = _mapKey.currentState;
-    if (mapState == null) {
-      _animPath = _stopsToLatLngs(_selectedStops);
-      return;
+    // ✅ Kayıtlı rotayı tercih et (OSRM hesaplaması YOK)
+    if (_routePoints.isNotEmpty) {
+      final polylinePoints = _routePoints
+          .whereType<Map<String, dynamic>>()
+          .map((point) {
+            try {
+              final pos = point['position'];
+              if (pos != null && pos is GeoPoint) {
+                return LatLng(pos.latitude, pos.longitude);
+              }
+              final lat = point['lat'];
+              final lon = point['lon'];
+              if (lat != null && lon != null) {
+                return LatLng((lat as num).toDouble(), (lon as num).toDouble());
+              }
+            } catch (_) {}
+            return null;
+          })
+          .whereType<LatLng>()
+          .toList();
+      
+      if (polylinePoints.isNotEmpty) {
+        _animPath = polylinePoints;
+        debugPrint('[DriverPage] ✅ Kayıtlı rota kullanıldı: ${polylinePoints.length} nokta');
+        return;
+      }
     }
-    // Ensure map has calculated a route based on current points
-    if (mapState.routePoints.isEmpty) {
-      try {
-        await mapState.calculateRoute();
-      } catch (_) {}
-    }
-    if (mapState.routePoints.isNotEmpty) {
-      _animPath = List<LatLng>.from(mapState.routePoints);
-    } else {
-      // Fallback to straight segments stop-to-stop
-      _animPath = _stopsToLatLngs(_selectedStops);
-    }
+    
+    // Fallback: Stops arası düz çizgiler
+    _animPath = _stopsToLatLngs(_selectedStops);
+    debugPrint('[DriverPage] ⚠️ Fallback: Stops arası düz çizgiler (${_selectedStops.length} stop)');
   }
 
   void _startRouteAnimation() async {
     if (_isAnimating || _selectedStops.length < 2 || _selectedRouteId == null) {
+      debugPrint('[DriverPage] ❌ Animasyon başlatılmadı:');
+      debugPrint('   _isAnimating: $_isAnimating');
+      debugPrint('   stops count: ${_selectedStops.length}');
+      debugPrint('   selectedRouteId: $_selectedRouteId');
       return;
     }
+    
     await _prepareAnimPath();
-    if (_animPath.length < 2) return;
+    if (_animPath.length < 2) {
+      debugPrint('[DriverPage] ❌ Animasyon path yetersiz: ${_animPath.length} nokta');
+      return;
+    }
 
     _animIndex = 0;
     setState(() {
@@ -205,6 +234,13 @@ class _DriverPageState extends State<DriverPage> {
       _animatingPos = _animPath.first;
       _pauseTicks = 0;
     });
+    
+    // Debug: animasyon path'i
+    debugPrint('[DriverPage] 🎬 Animasyon başladı:');
+    debugPrint('   Path length: ${_animPath.length} nokta');
+    debugPrint('   İlk nokta: ${_animPath.first}');
+    debugPrint('   Son nokta: ${_animPath.last}');
+    
     // push initial position to map immediately
     _liveVehiclePos.value = _animPath.first;
 
@@ -369,91 +405,41 @@ class _DriverPageState extends State<DriverPage> {
           final isCollection = data?['is_collection'] == true; // Fixed field name
           
           if (isCollection) {
-             // 3. Create redistribution route (Reverse order initially, but will be optimized by OSRM)
+             // ✅ Dağıtım rotası sadece stops'ları ters çevir
+             // OSRM hesaplaması YAPILMIYOR - admin optimize etmesi gerekir
              final stops = List.from(data?['stops'] ?? []);
-             
-             // Reverse stops for distribution (School -> Home)
              final reversedStops = stops.reversed.toList();
              
+             // Firestore'da zaten varsa noktaları al, yoksa boş bırak
              List<Map<String, dynamic>> calculatedPoints = [];
-             List<Map<String, dynamic>> optimizedStops = List.from(reversedStops);
-
-             // 3a. Calculate the optimal route path using OSRM /trip endpoint with TSP optimization
-             if (reversedStops.length >= 2) {
-                try {
-                  final stopLatLngs = _stopsToLatLngs(reversedStops);
-                  final coords = stopLatLngs
-                      .map((p) => '${p.longitude},${p.latitude}')
-                      .join(';');
-                  
-                  // Create radiuses parameter: 50 metres snapping tolerance for each point
-                  final radiuses = List.filled(stopLatLngs.length, 50).join(';');
-                  
-                  final url = Uri.parse(
-                    'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last',
-                  );
-                  
-                  final res = await http.get(url).timeout(const Duration(seconds: 10));
-                  if (res.statusCode == 200) {
-                    final body = json.decode(res.body) as Map<String, dynamic>;
-                    // /trip endpoint returns 'trips' array instead of 'routes'
-                    if (body.containsKey('trips') && (body['trips'] as List).isNotEmpty) {
-                      final geo = body['trips'][0]['geometry'];
-                      if (geo != null && geo is Map && geo['coordinates'] is List) {
-                         final coordsList = geo['coordinates'] as List;
-                         // Convert [lon, lat] list to [{"lat": ..., "lon": ...}] map list for Firestore
-                         calculatedPoints = coordsList.map<Map<String, dynamic>>((c) {
-                            return {
-                              'lat': (c[1] as num).toDouble(),
-                              'lon': (c[0] as num).toDouble(),
-                            };
-                         }).toList();
-                         
-                         // Extract the optimized waypoint order from OSRM response
-                         if (body.containsKey('waypoints') && body['waypoints'] is List) {
-                           final waypoints = body['waypoints'] as List;
-                           final waypointIndices = waypoints
-                             .map((w) => (w['waypoint_index'] as int?))
-                             .whereType<int>()
-                             .toList();
-                           
-                           debugPrint('🚗 Original stop order: ${List.generate(reversedStops.length, (i) => i)}');
-                           debugPrint('🚗 OSRM optimized order: $waypointIndices');
-                           
-                           // Reorder stops according to OSRM optimization
-                           if (waypointIndices.length == reversedStops.length) {
-                             optimizedStops = waypointIndices
-                               .map((index) => reversedStops[index])
-                               .toList()
-                               .cast<Map<String, dynamic>>();
-                             debugPrint('✅ Stops reordered for optimal delivery route');
-                           }
-                         }
-                      }
-                    }
-                  }
-                } catch (e) {
-                   debugPrint('❌ OSRM /trip calculation error during completion: $e');
-                   // If calculation fails, keep original reversed order
-                   // But per requirement, we want to try OSRM TSP optimization.
-                }
+             final points = data?['points'] as List? ?? [];
+             if (points.isNotEmpty) {
+               // Noktaları olduğu gibi kaydet
+               calculatedPoints = (points as List)
+                   .whereType<Map<String, dynamic>>()
+                   .toList();
+               debugPrint('[DriverPage] ✅ Orijinal points kullanıldı: ${calculatedPoints.length} nokta');
+             } else {
+               debugPrint('[DriverPage] ⚠️ Orijinal points bulunamadı. Admin tarafından manuel optimize tavsiye edilir.');
              }
-
+             
              final newRouteData = {
                'name': '${data?['name']} (Dağıtım)',
                'driver_id': _uid,
-               'stops': optimizedStops, // Use OSRM-optimized stop order
-               'points': calculatedPoints, // Save the calculated optimal path
-               'is_collection': false, // Avoid loop
+               'stops': reversedStops,  // Stops sadece ters çevrilir
+               'points': calculatedPoints,  // Firestore'dan alınan points
+               'is_collection': false,
                'createdAt': FieldValue.serverTimestamp(),
-               'routeIds': data?['routeIds'], // Keep association with users if needed
+               'routeIds': data?['routeIds'],
              };
              
              await FirebaseFirestore.instance.collection('routes').add(newRouteData);
              
              if (mounted) {
                ScaffoldMessenger.of(context).showSnackBar(
-                 const SnackBar(content: Text('Dağıtım rotası oluşturuldu ve optimal rota hesaplandı.')),
+                 const SnackBar(
+                   content: Text('Dağıtım rotası oluşturuldu. (Admin tarafından optimize tavsiye edilir)'),
+                 ),
                );
              }
           }
@@ -611,6 +597,7 @@ class _DriverPageState extends State<DriverPage> {
                                   routePolylinePoints.isNotEmpty
                                   ? routePolylinePoints
                                   : null,
+                              autoCalculateRoute: false, // ✅ OSRM hesaplamasını kapat - kayıtlı rotalar kullan
                               // Avoid recentering during animation to prevent flicker
                               initialCenter: _isAnimating
                                   ? null
