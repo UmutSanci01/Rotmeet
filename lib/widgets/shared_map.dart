@@ -168,14 +168,22 @@ class SharedMapState extends State<SharedMap> {
       final coords = _points
           .map((p) => '${p.longitude},${p.latitude}')
           .join(';');
+      
+      // Create radiuses parameter: 50 metres for each point to allow snapping to nearby roads
+      final radiuses = List.filled(_points.length, 50).join(';');
+      
+      // Use /trip endpoint for TSP (Traveling Salesman Problem) optimization
+      // source=first&destination=last locks the start and end points
       final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson',
+        'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last',
       );
+      
       final res = await http.get(url).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final body = json.decode(res.body) as Map<String, dynamic>;
-        if (body.containsKey('routes') && (body['routes'] as List).isNotEmpty) {
-          final geo = body['routes'][0]['geometry'];
+        // /trip endpoint returns 'trips' array instead of 'routes'
+        if (body.containsKey('trips') && (body['trips'] as List).isNotEmpty) {
+          final geo = body['trips'][0]['geometry'];
           if (geo != null && geo is Map && geo['coordinates'] is List) {
             final coordsList = geo['coordinates'] as List;
             final List<LatLng> roadPoints = coordsList.map<LatLng>((c) {
@@ -187,13 +195,19 @@ class SharedMapState extends State<SharedMap> {
             setState(() {
               _routePoints = roadPoints;
             });
+            
+            // Optional: Log the optimized waypoint order from the response
+            if (body.containsKey('waypoints') && body['waypoints'] is List) {
+              final waypoints = body['waypoints'] as List;
+              debugPrint('🛣️ OSRM Optimized waypoint order: ${waypoints.map((w) => w['waypoint_index']).toList()}');
+            }
             return;
           }
         }
       }
     } catch (e) {
       // ignore and fallthrough to clearing route
-      debugPrint("Route calculation error: $e");
+      debugPrint("❌ Route calculation error: $e");
     }
   // if anything fails, clear routePoints so UI falls back to direct lines
     // if (mounted) setState(() => _routePoints = []); // Optional: keep direct lines if failed

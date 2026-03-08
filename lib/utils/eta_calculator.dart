@@ -197,7 +197,21 @@ class ETACalculator {
     }
 
     // Kalan süre (saat) = mesafe (km) / hız (km/h)
-    final remainingTimeHours = remainingDistanceKm / averageSpeedKmh;
+    double remainingTimeHours = remainingDistanceKm / averageSpeedKmh;
+
+    // --- TRAFİK ÇARPANI (RUSH HOUR LOGIC) ---
+    // Sabah: 07:00 - 10:00 -> %30 ekle
+    // Akşam: 17:00 - 20:00 -> %30 ekle
+    final now = DateTime.now();
+    final hour = now.hour;
+    double trafficMultiplier = 1.0;
+
+    if ((hour >= 7 && hour < 10) || (hour >= 17 && hour < 20)) {
+      trafficMultiplier = 1.3; // %30 artış
+    }
+
+    remainingTimeHours *= trafficMultiplier;
+    // -----------------------------------------
 
     // Saati saniyeye çevir
     final totalSeconds = (remainingTimeHours * 3600).toInt();

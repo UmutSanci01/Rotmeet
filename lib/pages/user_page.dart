@@ -52,8 +52,8 @@ class _UserPageState extends State<UserPage> {
   final ValueNotifier<String> _etaTextNotifier = ValueNotifier("Araç bekleniyor...");
   final ValueNotifier<Set<String>> _activeRoutesNotifier = ValueNotifier({});
 
-  // Fix: Cache Future and Stream to prevent rebuild loops
-  late Future<DocumentSnapshot> _userDataFuture;
+  // Fix: Cache Stream to prevent rebuild loops
+  late Stream<DocumentSnapshot> _userDataStream;
   Stream<QuerySnapshot>? _userRoutesStream;
 
   @override
@@ -64,11 +64,11 @@ class _UserPageState extends State<UserPage> {
     _loadCurrentUserName();
     _startActiveRoutesListener();
     
-    // Initialize Future once
-    _userDataFuture = FirebaseFirestore.instance
+    // Initialize Stream
+    _userDataStream = FirebaseFirestore.instance
         .collection('users')
         .doc(FirebaseAuth.instance.currentUser!.uid)
-        .get();
+        .snapshots();
   }
 
   Future<void> _loadCurrentUserName() async {
@@ -962,8 +962,8 @@ class _UserPageState extends State<UserPage> {
   
             // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
             // ✅ Expanded YOK - Column içinde normal widget
-            FutureBuilder<DocumentSnapshot>(
-              future: _userDataFuture,
+            StreamBuilder<DocumentSnapshot>(
+              stream: _userDataStream,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
@@ -978,7 +978,7 @@ class _UserPageState extends State<UserPage> {
                 final data = snapshot.data!.data() as Map<String, dynamic>;
                 final name = data['name'] ?? '';
                 final role = data['role'] ?? 'user';
-                final routeIds = data['routeIds'] as List<dynamic>? ?? [];
+                final routeIds = (data['routeIds'] as List?)?.cast<String>() ?? [];
 
                 return Padding(
                   padding: const EdgeInsets.all(12.0),
