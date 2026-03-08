@@ -369,15 +369,16 @@ class _DriverPageState extends State<DriverPage> {
           final isCollection = data?['is_collection'] == true; // Fixed field name
           
           if (isCollection) {
-             // 3. Create redistribution route (Reverse order)
+             // 3. Create redistribution route (Reverse order initially, but will be optimized by OSRM)
              final stops = List.from(data?['stops'] ?? []);
              
              // Reverse stops for distribution (School -> Home)
              final reversedStops = stops.reversed.toList();
              
              List<Map<String, dynamic>> calculatedPoints = [];
+             List<Map<String, dynamic>> optimizedStops = List.from(reversedStops);
 
-             // 3a. Calculate the route path immediately using OSRM
+             // 3a. Calculate the optimal route path using OSRM /trip endpoint with TSP optimization
              if (reversedStops.length >= 2) {
                 try {
                   final stopLatLngs = _stopsToLatLngs(reversedStops);
@@ -385,15 +386,19 @@ class _DriverPageState extends State<DriverPage> {
                       .map((p) => '${p.longitude},${p.latitude}')
                       .join(';');
                   
+                  // Create radiuses parameter: 50 metres snapping tolerance for each point
+                  final radiuses = List.filled(stopLatLngs.length, 50).join(';');
+                  
                   final url = Uri.parse(
-                    'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson',
+                    'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last',
                   );
                   
                   final res = await http.get(url).timeout(const Duration(seconds: 10));
                   if (res.statusCode == 200) {
                     final body = json.decode(res.body) as Map<String, dynamic>;
-                    if (body.containsKey('routes') && (body['routes'] as List).isNotEmpty) {
-                      final geo = body['routes'][0]['geometry'];
+                    // /trip endpoint returns 'trips' array instead of 'routes'
+                    if (body.containsKey('trips') && (body['trips'] as List).isNotEmpty) {
+                      final geo = body['trips'][0]['geometry'];
                       if (geo != null && geo is Map && geo['coordinates'] is List) {
                          final coordsList = geo['coordinates'] as List;
                          // Convert [lon, lat] list to [{"lat": ..., "lon": ...}] map list for Firestore
@@ -403,21 +408,42 @@ class _DriverPageState extends State<DriverPage> {
                               'lon': (c[0] as num).toDouble(),
                             };
                          }).toList();
+                         
+                         // Extract the optimized waypoint order from OSRM response
+                         if (body.containsKey('waypoints') && body['waypoints'] is List) {
+                           final waypoints = body['waypoints'] as List;
+                           final waypointIndices = waypoints
+                             .map((w) => (w['waypoint_index'] as int?))
+                             .whereType<int>()
+                             .toList();
+                           
+                           debugPrint('🚗 Original stop order: ${List.generate(reversedStops.length, (i) => i)}');
+                           debugPrint('🚗 OSRM optimized order: $waypointIndices');
+                           
+                           // Reorder stops according to OSRM optimization
+                           if (waypointIndices.length == reversedStops.length) {
+                             optimizedStops = waypointIndices
+                               .map((index) => reversedStops[index])
+                               .toList()
+                               .cast<Map<String, dynamic>>();
+                             debugPrint('✅ Stops reordered for optimal delivery route');
+                           }
+                         }
                       }
                     }
                   }
                 } catch (e) {
-                   debugPrint('OSRM Calculation error during completion: $e');
-                   // If calculation fails, we leave calculatedPoints empty or could fallback to straight lines
-                   // But per requirement, we want to try OSRM.
+                   debugPrint('❌ OSRM /trip calculation error during completion: $e');
+                   // If calculation fails, keep original reversed order
+                   // But per requirement, we want to try OSRM TSP optimization.
                 }
              }
 
              final newRouteData = {
                'name': '${data?['name']} (Dağıtım)',
                'driver_id': _uid,
-               'stops': reversedStops,
-               'points': calculatedPoints, // Save the calculated path
+               'stops': optimizedStops, // Use OSRM-optimized stop order
+               'points': calculatedPoints, // Save the calculated optimal path
                'is_collection': false, // Avoid loop
                'createdAt': FieldValue.serverTimestamp(),
                'routeIds': data?['routeIds'], // Keep association with users if needed
@@ -427,7 +453,7 @@ class _DriverPageState extends State<DriverPage> {
              
              if (mounted) {
                ScaffoldMessenger.of(context).showSnackBar(
-                 const SnackBar(content: Text('Dağıtım rotası oluşturuldu ve yeni yol hesaplandı.')),
+                 const SnackBar(content: Text('Dağıtım rotası oluşturuldu ve optimal rota hesaplandı.')),
                );
              }
           }
