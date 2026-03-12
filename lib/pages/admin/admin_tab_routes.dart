@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'admin_map_controller.dart';
@@ -343,6 +344,15 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         ? _routeNameController.text.trim() 
         : defaultName;
 
+    // Get current admin's UID
+    final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+    if (currentAdminUid == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Hata: Kullanıcı oturumu bulunamadı")),
+      );
+      return;
+    }
+
     // Data to save
     final Map<String, dynamic> routeData = {
       "name": routeName,
@@ -358,6 +368,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
               : markerPoints.map((p) => {"lat": p.latitude, "lon": p.longitude}).toList()),
       "stops": stopsWithIds,
       "createdAt": FieldValue.serverTimestamp(),
+      "owner_id": currentAdminUid, // Data ownership
     };
 
     try {
@@ -388,7 +399,11 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         final oldDriverId = oldData['driver_id'] as String?;
         final oldUserIds = List<String>.from((oldData['user_ids'] as List? ?? []).map((e) => e.toString()));
 
-        await FirebaseFirestore.instance.collection("routes").doc(_editingRouteId).update(routeData);
+        // Remove owner_id from update data (immutable field - set only once on create)
+        final updateData = Map<String, dynamic>.from(routeData);
+        updateData.remove('owner_id');
+
+        await FirebaseFirestore.instance.collection("routes").doc(_editingRouteId).update(updateData);
 
         // 1. Handle Driver Change
         if (oldDriverId != null && oldDriverId != _selectedDriverId) {
@@ -598,7 +613,22 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
           const Text("Mevcut Rotalar", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 8),
           StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance.collection('routes').orderBy('createdAt', descending: true).snapshots(),
+            stream: () {
+              final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+              if (currentAdminUid == null) {
+                return Stream<QuerySnapshot>.empty();
+              }
+              return FirebaseFirestore.instance
+                .collection('routes')
+                .where(
+                  Filter.or(
+                    Filter('owner_id', isEqualTo: currentAdminUid),
+                    Filter('owner_id', isNull: true),
+                  ),
+                )
+                .orderBy('createdAt', descending: true)
+                .snapshots();
+            }(),
             builder: (context, snapshot) {
               if (snapshot.hasError) return Text("Hata: ${snapshot.error}");
               if (!snapshot.hasData) return const CircularProgressIndicator();
@@ -616,6 +646,13 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
                   final name = data['name'] ?? 'İsimsiz Rota';
                   final driverId = data['driver_id'];
                   final driverName = _driverNames[driverId] ?? 'Bilinmeyen Sürücü';
+                  
+                  // Ownership check: Allow edit/delete if:
+                  // 1. Current user is the owner (owner_id matches current admin)
+                  // 2. Data is old (owner_id is null)
+                  final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+                  final dataOwnerId = data['owner_id'] as String?;
+                  final isOwner = dataOwnerId == null || dataOwnerId == currentAdminUid;
 
                   return Card(
                     margin: const EdgeInsets.symmetric(vertical: 4),
@@ -627,11 +664,13 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
                         children: [
                           IconButton(
                             icon: const Icon(Icons.edit, color: Colors.blue),
-                            onPressed: () => _loadForEditing(doc),
+                            onPressed: isOwner ? () => _loadForEditing(doc) : null,
+                            tooltip: isOwner ? 'Düzenle' : 'Sadece sahibi düzenleyebilir',
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete, color: Colors.red),
-                            onPressed: () => _deleteRoute(doc),
+                            onPressed: isOwner ? () => _deleteRoute(doc) : null,
+                            tooltip: isOwner ? 'Sil' : 'Sadece sahibi silebilir',
                           ),
                         ],
                       ),

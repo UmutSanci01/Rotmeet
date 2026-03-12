@@ -322,11 +322,19 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     }
 
     try {
+      // Get current admin's UID
+      final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+      if (currentAdminUid == null) {
+        _show("Hata: Kullanıcı oturumu bulunamadı");
+        return;
+      }
+      
       await FirebaseFirestore.instance.collection("station_locations").add({
         "name": name,
         "lat": _stationLocation!.latitude,
         "lon": _stationLocation!.longitude,
         "createdAt": FieldValue.serverTimestamp(),
+        "owner_id": currentAdminUid, // Data ownership
       });
       _show("İstasyon oluşturuldu");
       setState(() {
