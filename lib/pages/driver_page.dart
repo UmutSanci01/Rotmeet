@@ -63,7 +63,10 @@ class _DriverPageState extends State<DriverPage> {
         .collection('users')
         .doc(_uid)
         .get();
-    _routesStream = FirebaseFirestore.instance.collection('routes').snapshots();
+    _routesStream = FirebaseFirestore.instance
+        .collection('routes')
+        .where('driver_id', isEqualTo: _uid)
+        .snapshots();
     _loadCurrentDriverName();
   }
 
@@ -256,6 +259,7 @@ class _DriverPageState extends State<DriverPage> {
               _animPath.first.latitude,
               _animPath.first.longitude,
             ),
+            'owner_id': _uid,
             'timestamp': FieldValue.serverTimestamp(),
           });
     } catch (e) {
@@ -325,6 +329,7 @@ class _DriverPageState extends State<DriverPage> {
                   _animatingPos!.latitude,
                   _animatingPos!.longitude,
                 ),
+                'owner_id': _uid,
                 'timestamp': FieldValue.serverTimestamp(),
               });
         } catch (e) {
@@ -395,6 +400,7 @@ class _DriverPageState extends State<DriverPage> {
        await FirebaseFirestore.instance.collection('routes_finished').add({
          'routeId': _selectedRouteId,
          'driverId': _uid,
+         'owner_id': _uid,
          'completedAt': FieldValue.serverTimestamp(),
        });
 
@@ -425,10 +431,15 @@ class _DriverPageState extends State<DriverPage> {
              
              final newRouteData = {
                'name': '${data?['name']} (Dağıtım)',
+               'owner_id': _uid,
                'driver_id': _uid,
-               'stops': reversedStops,  // Stops sadece ters çevrilir
-               'points': calculatedPoints,  // Firestore'dan alınan points
-               'is_collection': false,
+               'stops': optimizedStops, // Use OSRM-optimized stop order
+               'passenger_ids': optimizedStops
+                   .map((stop) => stop['id']?.toString())
+                   .whereType<String>()
+                   .toList(),
+               'points': calculatedPoints, // Save the calculated optimal path
+               'is_collection': false, // Avoid loop
                'createdAt': FieldValue.serverTimestamp(),
                'routeIds': data?['routeIds'],
              };
@@ -1046,7 +1057,10 @@ class _DriverPageState extends State<DriverPage> {
     String uid,
     List<dynamic>? routeIds,
   ) {
-    // Query all routes — filtering will be done in the builder
-    return FirebaseFirestore.instance.collection('routes').snapshots();
+    // Query routes where the driver is assigned.
+    return FirebaseFirestore.instance
+        .collection('routes')
+        .where('driver_id', isEqualTo: uid)
+        .snapshots();
   }
 }

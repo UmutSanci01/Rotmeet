@@ -87,14 +87,28 @@ class _AdminTabOrganizationsState extends State<AdminTabOrganizations> {
             .orderBy('createdAt', descending: true)
             .snapshots(),
         builder: (context, snapshot) {
-          if (snapshot.hasError) return Center(child: Text("Hata: ${snapshot.error}"));
-          if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-
-          final docs = snapshot.data!.docs;
-
-          if (docs.isEmpty) {
-            return const Center(child: Text("Henüz kayıtlı kurum yok."));
+          // 1. Hata kontrolü
+          if (snapshot.hasError) {
+            return Center(
+              child: SelectableText(
+                "Firebase Hatası: ${snapshot.error}",
+                style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+              ),
+            );
           }
+
+          // 2. Bağlantı/yükleme durumu kontrolü
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          // 3. Veri boş mu kontrolü
+          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+            return const Center(child: Text("Henüz kayıtlı veri bulunmuyor."));
+          }
+
+          // 4. Başarıyla geçen durumlarda render et
+          final docs = snapshot.data!.docs;
 
           return ListView.builder(
             padding: const EdgeInsets.all(16),

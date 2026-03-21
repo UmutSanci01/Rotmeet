@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'admin_map_controller.dart';
@@ -148,7 +149,27 @@ class _AdminTabStationsState extends State<AdminTabStations> {
 
   Future<void> _fetchStations() async {
     try {
-      final snap = await FirebaseFirestore.instance.collection('station_locations').get();
+      final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+      if (currentAdminUid == null) {
+        debugPrint("Error: No current user found");
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Hata: Kullanıcı oturumu bulunamadı")),
+          );
+        }
+        return;
+      }
+      
+      final snap = await FirebaseFirestore.instance
+        .collection('station_locations')
+        .where(
+          Filter.or(
+            Filter('owner_id', isEqualTo: currentAdminUid),
+            Filter('owner_id', isNull: true),
+          ),
+        )
+        .get();
+        
       final newStations = <String, Map<String, dynamic>>{};
       
       for (var doc in snap.docs) {
@@ -229,14 +250,28 @@ class _AdminTabStationsState extends State<AdminTabStations> {
 
     try {
       if (_editingStationId == null) {
+        // Get current admin's UID
+        final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+        if (currentAdminUid == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Hata: Kullanıcı oturumu bulunamadı")),
+          );
+          return;
+        }
+        
+        // Add owner_id for new stations
+        data['owner_id'] = currentAdminUid;
+        
         // Create
         await FirebaseFirestore.instance.collection('station_locations').add(data);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("İstasyon eklendi")),
         );
       } else {
-        // Update
-        await FirebaseFirestore.instance.collection('station_locations').doc(_editingStationId).update(data);
+        // Update - remove owner_id to preserve the original owner (immutable field)
+        final updateData = Map<String, dynamic>.from(data);
+        updateData.remove('owner_id');
+        await FirebaseFirestore.instance.collection('station_locations').doc(_editingStationId).update(updateData);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("İstasyon güncellendi")),
         );
@@ -359,6 +394,13 @@ class _AdminTabStationsState extends State<AdminTabStations> {
                 final lat = data['lat'];
                 final lon = data['lon'];
                 final isEditing = id == _editingStationId;
+                
+                // Ownership check: Allow edit/delete if:
+                // 1. Current user is the owner (owner_id matches current admin)
+                // 2. Data is old (owner_id is null)
+                final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+                final dataOwnerId = data['owner_id'] as String?;
+                final isOwner = dataOwnerId == null || dataOwnerId == currentAdminUid;
 
                 return Card(
                   color: isEditing ? Colors.blue.shade50 : null,
@@ -366,17 +408,19 @@ class _AdminTabStationsState extends State<AdminTabStations> {
                   child: ListTile(
                     title: Text(name, style: TextStyle(fontWeight: isEditing ? FontWeight.bold : FontWeight.normal)),
                     subtitle: Text("$lat, $lon"),
-                    onTap: () => _loadForEditing(id, data), // Allow list tap to edit too
+                    onTap: isOwner ? () => _loadForEditing(id, data) : null, // Allow list tap to edit too (only if owner)
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
                           icon: const Icon(Icons.edit, color: Colors.blue),
-                          onPressed: () => _loadForEditing(id, data),
+                          onPressed: isOwner ? () => _loadForEditing(id, data) : null,
+                          tooltip: isOwner ? 'Düzenle' : 'Sadece sahibi düzenleyebilir',
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deleteStation(id),
+                          onPressed: isOwner ? () => _deleteStation(id) : null,
+                          tooltip: isOwner ? 'Sil' : 'Sadece sahibi silebilir',
                         ),
                       ],
                     ),
