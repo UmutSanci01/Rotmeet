@@ -192,6 +192,21 @@ class SharedMapState extends State<SharedMap> {
               final lat = (c[1] as num).toDouble();
               return LatLng(lat, lon);
             }).toList();
+            
+            // ✅ Remove closed-loop: if last point snaps back to first point
+            if (roadPoints.length > 2) {
+              final firstPoint = roadPoints.first;
+              final lastPoint = roadPoints.last;
+              final distance = const Distance()
+                  .as(LengthUnit.Meter, firstPoint, lastPoint);
+              
+              // If first and last are within 50m (snap tolerance), remove the closing segment
+              if (distance < 50) {
+                roadPoints.removeLast();
+                debugPrint('[SharedMap] 🔄 Closed-loop segment removed: first-last distance = ${distance.toStringAsFixed(1)}m');
+              }
+            }
+            
             setState(() {
               _routePoints = roadPoints;
             });
