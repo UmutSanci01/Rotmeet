@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'admin_map_controller.dart';
@@ -113,18 +114,26 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
 
   // Fetch students for the parent linking dropdown
   Future<void> _fetchStudents() async {
-    final snap = await FirebaseFirestore.instance
-        .collection('users')
-        .where('role', isEqualTo: 'student')
-        .get();
+    final String currentUid = FirebaseAuth.instance.currentUser!.uid; // Adminin ID'si
+
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .where('role', isEqualTo: 'student')
+          .where('owner_id', isEqualTo: currentUid) // İŞTE EKSİK OLAN İZOLASYON KİLİDİ
+          .get();
     
-    final map = <String, String>{};
-    for (var doc in snap.docs) {
-      map[doc.id] = (doc.data()['name'] ?? 'No Name') as String;
+      final map = <String, String>{};
+      for (var doc in snap.docs) {
+        map[doc.id] = (doc.data()['name'] ?? 'No Name') as String;
+      }
+      
+      setState(() {
+        _allStudents = map;
+      });
+    } catch (e) {
+      print("Öğrencileri çekerken hata: $e"); // Olası bir index hatasını konsolda görmek için
     }
-    setState(() {
-      _allStudents = map;
-    });
   }
 
   void _show(String m) =>
@@ -231,6 +240,12 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
     try {
       String uid;
       
+      // Admin UID'sini başlangıçta al (hem edit hem create için gerekli)
+      final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+      if (currentAdminUid == null) {
+        throw Exception("Admin oturumu bulunamadı, kullanıcı oluşturulamaz.");
+      }
+      
       if (_isEditing && _editingUserId != null) {
         uid = _editingUserId!;
         // Note: Email update might require re-auth in Firebase Auth, usually admin SDK is detailed. 
@@ -246,17 +261,42 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
           "studentIds": _selectedRole == 'parent' ? _selectedStudentIds.toList() : [],
         });
       } else {
-        final cred = await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(email: finalEmail, password: password);
-        uid = cred.user!.uid;
+        // Secondary Firebase App kullanarak admin oturumunun üzerine yazmadan yeni kullanıcı oluştur.
+        const secondaryAppName = 'tempAuthApp';
+        FirebaseApp secondaryApp;
+        bool shouldDeleteSecondaryApp = false;
+
+        try {
+          secondaryApp = Firebase.app(secondaryAppName);
+        } catch (e) {
+          secondaryApp = await Firebase.initializeApp(
+            name: secondaryAppName,
+            options: Firebase.app().options,
+          );
+          shouldDeleteSecondaryApp = true;
+        }
+
+        try {
+          final secondaryAuth = FirebaseAuth.instanceFor(app: secondaryApp);
+          
+          final tempCred = await secondaryAuth
+              .createUserWithEmailAndPassword(email: finalEmail, password: password);
+          uid = tempCred.user!.uid;
+        } finally {
+          if (shouldDeleteSecondaryApp) {
+            // Mutlaka temp app kapat ve singleton leak'ini önle.
+            await secondaryApp.delete();
+          }
+        }
 
         await FirebaseFirestore.instance.collection("users").doc(uid).set({
           "email": finalEmail,
-          "username": _selectedRole == 'student' ? emailOrUsername : null, // Store original username
+          "username": _selectedRole == 'student' ? emailOrUsername : null,
           "name": name,
           "role": _selectedRole,
           "routeIds": [],
           "studentIds": _selectedRole == 'parent' ? _selectedStudentIds.toList() : [],
+          "owner_id": currentAdminUid,
           "createdAt": FieldValue.serverTimestamp(),
         });
       }
@@ -272,14 +312,13 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
           "uid": uid,
           "lat": _selectedLocation!.latitude,
           "lon": _selectedLocation!.longitude,
+          "owner_id": currentAdminUid,
           "updatedAt": FieldValue.serverTimestamp(),
         };
 
         if (_selectedRole == "driver") {
           await FirebaseFirestore.instance.collection("driver_locations").doc(uid).set(loc, SetOptions(merge: true));
         } else {
-          // 'user', 'student', 'parent' -> all go to user_locations (or parents map to user_locations too?)
-          // Assuming parents and students and users all share 'user_locations' for route plotting
           await FirebaseFirestore.instance.collection("user_locations").doc(uid).set(loc, SetOptions(merge: true));
         }
 
@@ -291,6 +330,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
               "uid": sid,
               "lat": _selectedLocation!.latitude,
               "lon": _selectedLocation!.longitude,
+              "owner_id": currentAdminUid,
               "updatedAt": FieldValue.serverTimestamp(),
             };
             await FirebaseFirestore.instance.collection("user_locations").doc(sid).set(studentLoc, SetOptions(merge: true));
@@ -470,9 +510,37 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
           const SizedBox(height: 10),
           
           StreamBuilder<QuerySnapshot>(
-             stream: FirebaseFirestore.instance.collection('users').orderBy('createdAt', descending: true).snapshots(),
+             stream: () {
+               final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+               if (currentAdminUid == null) return Stream<QuerySnapshot>.empty();
+               return FirebaseFirestore.instance
+                   .collection('users')
+                   .where('owner_id', isEqualTo: currentAdminUid)
+                   .orderBy('createdAt', descending: true)
+                   .snapshots();
+             }(),
              builder: (context, snapshot) {
-                if (!snapshot.hasData) return const CircularProgressIndicator();
+                // 1. Hata kontrolü
+                if (snapshot.hasError) {
+                  return Center(
+                    child: SelectableText(
+                      "Firebase Hatası: ${snapshot.error}",
+                      style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                    ),
+                  );
+                }
+
+                // 2. Bağlantı/yükleme durumu kontrolü
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                // 3. Veri boş mu kontrolü
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  return const Center(child: Text("Henüz kayıtlı veri bulunmuyor."));
+                }
+
+                // 4. Başarıyla geçen durumlarda render et
                 final docs = snapshot.data!.docs;
                 
                 return Container(

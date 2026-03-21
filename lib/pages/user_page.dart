@@ -1195,25 +1195,16 @@ class _UserPageState extends State<UserPage> {
 
   /// Stream routes by their document IDs (from routeIds array)
   Stream<QuerySnapshot> _buildUserRoutesStream(List<String> routeIds) {
-    if (routeIds.isEmpty) {
+    final currentUserUid = FirebaseAuth.instance.currentUser?.uid;
+    if (currentUserUid == null) {
       return Stream.empty();
     }
 
-    // Batch queries if >10 (Firestore whereIn limit)
-    if (routeIds.length <= 10) {
-      return FirebaseFirestore.instance
-          .collection('routes')
-          .where(FieldPath.documentId, whereIn: routeIds)
-          .snapshots();
-    }
-
-    // For >10, fetch all and filter client-side
-    return FirebaseFirestore.instance.collection('routes').snapshots().map((
-      snapshot,
-    ) {
-      final routeIdSet = routeIds.toSet();
-      return snapshot;
-    });
+    // Use owner-based permission for passenger route display.
+    return FirebaseFirestore.instance
+        .collection('routes')
+        .where('user_ids', arrayContains: currentUserUid)
+        .snapshots();
   }
 }
 

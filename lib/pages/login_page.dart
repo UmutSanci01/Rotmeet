@@ -183,7 +183,6 @@ class _LoginPageState extends State<LoginPage> {
                                   ),
                                 ),
                               ),
-                        ElevatedButton(onPressed: eskiRotalariZimmetle, child: Text("Migrate"))
                       ],
                     ),
                   ),
@@ -194,43 +193,5 @@ class _LoginPageState extends State<LoginPage> {
         ),
       ),
     );
-  }
-}
-
-
-
-Future<void> eskiRotalariZimmetle() async {
-  try {
-    final firestore = FirebaseFirestore.instance;
-    final aktifAdminUid = FirebaseAuth.instance.currentUser?.uid;
-
-    if (aktifAdminUid == null) {
-      print('Hata: Giriş yapmış bir admin yok.');
-      return;
-    }
-
-    // 1. Tüm rotaları çekiyoruz (Filtresiz, çünkü eksik alanı filtreleyemeyiz)
-    final snapshot = await firestore.collection('station_locations').get();
-    
-    int guncellenenSayisi = 0;
-
-    // 2. Her bir rotayı tek tek kontrol ediyoruz
-    for (var doc in snapshot.docs) {
-      final data = doc.data();
-      
-      // Eğer 'owner_id' alanı belgede HİÇ YOKSA:
-      if (!data.containsKey('owner_id')) {
-        // Belgeyi güncelle ve sahibini aktif admin yap
-        await doc.reference.update({
-          'owner_id': aktifAdminUid,
-        });
-        guncellenenSayisi++;
-      }
-    }
-
-    print('Operasyon Tamamlandı: $guncellenenSayisi adet eski rota güncellendi.');
-    
-  } catch (e) {
-    print('Zimmetleme sırasında hata oluştu: $e');
   }
 }

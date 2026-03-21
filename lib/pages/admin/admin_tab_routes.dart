@@ -96,11 +96,24 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
 
 
   Future<void> _fetchData() async {
+    final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
+    if (currentAdminUid == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Hata: Kullanıcı oturumu bulunamadı")),
+        );
+      }
+      setState(() => _loading = false);
+      return;
+    }
+
     try {
       final fs = FirebaseFirestore.instance;
 
       // 1. Fetch Users & Drivers (from 'users' collection)
-      final usersSnap = await fs.collection('users').get();
+      final usersSnap = await fs.collection('users')
+        .where('owner_id', isEqualTo: currentAdminUid)
+        .get();
       for (var doc in usersSnap.docs) {
         final d = doc.data();
         final role = d['role'];
@@ -115,7 +128,9 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       }
 
       // 2. Fetch Driver Locations
-      final driverLocsSnap = await fs.collection('driver_locations').get();
+      final driverLocsSnap = await fs.collection('driver_locations')
+        .where('owner_id', isEqualTo: currentAdminUid)
+        .get();
       for (var doc in driverLocsSnap.docs) {
         final d = doc.data();
         final lat = d['lat'];
@@ -126,7 +141,9 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       }
 
       // 3. Fetch User Locations
-      final userLocsSnap = await fs.collection('user_locations').get();
+      final userLocsSnap = await fs.collection('user_locations')
+        .where('owner_id', isEqualTo: currentAdminUid)
+        .get();
       for (var doc in userLocsSnap.docs) {
         final d = doc.data();
         final lat = d['lat'];
@@ -137,7 +154,9 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       }
 
       // 4. Fetch Stations
-      final stationsSnap = await fs.collection('station_locations').get();
+      final stationsSnap = await fs.collection('station_locations')
+        .where('owner_id', isEqualTo: currentAdminUid)
+        .get();
       for (var doc in stationsSnap.docs) {
         final d = doc.data();
         final name = d['name'] ?? 'Station';
@@ -620,21 +639,33 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
               }
               return FirebaseFirestore.instance
                 .collection('routes')
-                .where(
-                  Filter.or(
-                    Filter('owner_id', isEqualTo: currentAdminUid),
-                    Filter('owner_id', isNull: true),
-                  ),
-                )
+                .where('owner_id', isEqualTo: currentAdminUid)
                 .orderBy('createdAt', descending: true)
                 .snapshots();
             }(),
             builder: (context, snapshot) {
-              if (snapshot.hasError) return Text("Hata: ${snapshot.error}");
-              if (!snapshot.hasData) return const CircularProgressIndicator();
+              // 1. Hata kontrolü
+              if (snapshot.hasError) {
+                return Center(
+                  child: SelectableText(
+                    "Firebase Hatası: ${snapshot.error}",
+                    style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                  ),
+                );
+              }
 
+              // 2. Bağlantı/yükleme durumu kontrolü
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              // 3. Veri boş mu kontrolü
+              if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                return const Center(child: Text("Henüz kayıtlı veri bulunmuyor."));
+              }
+
+              // 4. Başarıyla geçen durumlarda render et
               final docs = snapshot.data!.docs;
-              if (docs.isEmpty) return const Text("Kayıtlı rota yok.");
 
               return ListView.builder(
                 shrinkWrap: true,
