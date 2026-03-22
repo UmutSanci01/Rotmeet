@@ -433,8 +433,8 @@ class _DriverPageState extends State<DriverPage> {
                'name': '${data?['name']} (Dağıtım)',
                'owner_id': _uid,
                'driver_id': _uid,
-               'stops': optimizedStops, // Use OSRM-optimized stop order
-               'passenger_ids': optimizedStops
+               'stops': reversedStops, // Use OSRM-optimized stop order
+               'passenger_ids': reversedStops
                    .map((stop) => stop['id']?.toString())
                    .whereType<String>()
                    .toList(),
