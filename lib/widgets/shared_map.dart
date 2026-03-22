@@ -175,7 +175,7 @@ class SharedMapState extends State<SharedMap> {
       // Use /trip endpoint for TSP (Traveling Salesman Problem) optimization
       // source=first&destination=last locks the start and end points
       final url = Uri.parse(
-        'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last',
+        'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last&roundtrip=false',
       );
       
       final res = await http.get(url).timeout(const Duration(seconds: 10));
@@ -301,7 +301,9 @@ class SharedMapState extends State<SharedMap> {
                             Polyline(
                               points: _routePoints,
                               color: Colors.blueAccent,
-                              strokeWidth: 4.0,
+                              strokeWidth: 6.0,
+                              borderStrokeWidth: 2.0,
+                              borderColor: Colors.black,
                             ),
                           ],
                         )
@@ -310,7 +312,7 @@ class SharedMapState extends State<SharedMap> {
                           polylines: [
                             Polyline(
                               points: _points,
-                              color: Colors.blue.withOpacity(0.7),
+                              color: Colors.blue,
                               strokeWidth: 2.5,
                             ),
                           ],
