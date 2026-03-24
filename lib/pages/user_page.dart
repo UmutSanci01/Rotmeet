@@ -10,6 +10,9 @@ import 'package:geolocator/geolocator.dart';
 import 'dart:math' as math;
 import 'dart:async';
 import '../utils/rta_calculator.dart';
+import '../models/personalized_eta_state.dart';
+import '../services/in_app_notification_service.dart';
+import '../services/personalized_eta_service.dart';
 import '../widgets/user/route_list_item.dart';
 import '../widgets/user/driver_info_card.dart';
 import '../widgets/user/stop_eta_list.dart';
@@ -46,11 +49,21 @@ class _UserPageState extends State<UserPage> {
   List<LatLng> _cachedPolylinePoints = [];
   List<LatLng> _cachedInitialPoints = [];
   List<String> _cachedPointLabels = [];
-  
+
   // ValueNotifiers for optimized updates
   final ValueNotifier<LatLng?> _vehiclePositionNotifier = ValueNotifier(null);
-  final ValueNotifier<String> _etaTextNotifier = ValueNotifier("Araç bekleniyor...");
+  final ValueNotifier<String> _etaTextNotifier = ValueNotifier(
+    "Araç bekleniyor...",
+  );
   final ValueNotifier<Set<String>> _activeRoutesNotifier = ValueNotifier({});
+  late final PersonalizedEtaService _personalizedEtaService;
+  final InAppNotificationService _notificationService =
+      InAppNotificationService();
+  StreamSubscription<PersonalizedEtaState>? _personalizedEtaSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+  _notificationSubscription;
+  final Set<String> _seenNotificationIds = <String>{};
+  bool _usePersonalizedEta = false;
 
   // Fix: Cache Stream to prevent rebuild loops
   late Stream<DocumentSnapshot> _userDataStream;
@@ -60,15 +73,68 @@ class _UserPageState extends State<UserPage> {
   void initState() {
     super.initState();
     _rtaCalculator = RTACalculator();
+    _personalizedEtaService = PersonalizedEtaService(
+      rtaCalculator: _rtaCalculator,
+    );
     _loadMyLocation();
     _loadCurrentUserName();
     _startActiveRoutesListener();
-    
+    _startNotificationListener();
+
     // Initialize Stream
     _userDataStream = FirebaseFirestore.instance
         .collection('users')
         .doc(FirebaseAuth.instance.currentUser!.uid)
         .snapshots();
+  }
+
+  void _startNotificationListener() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    _notificationSubscription?.cancel();
+    _notificationSubscription = _notificationService.watchUnread(uid).listen((
+      snap,
+    ) {
+      for (final doc in snap.docs) {
+        if (_seenNotificationIds.contains(doc.id)) {
+          continue;
+        }
+        _seenNotificationIds.add(doc.id);
+
+        final data = doc.data();
+        final message = (data['message'] ?? 'Bildirim').toString();
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(message),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+
+        _notificationService.markRead(doc.id);
+      }
+    });
+  }
+
+  void _startPersonalizedEta(String routeId) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    _personalizedEtaSubscription?.cancel();
+    _usePersonalizedEta = true;
+
+    _personalizedEtaSubscription = _personalizedEtaService
+        .watch(routeId: routeId, userId: uid)
+        .listen((state) {
+          if (!mounted) return;
+
+          _etaDistanceKm = state.distanceKm;
+          _etaMinutes = state.etaMinutes;
+          _etaTextNotifier.value = state.text;
+        });
   }
 
   Future<void> _loadCurrentUserName() async {
@@ -98,7 +164,7 @@ class _UserPageState extends State<UserPage> {
     // Try to get device location first
     try {
       final pos = await LocationService().getLocation();
-      
+
       if (!mounted) return;
 
       if (pos != null) {
@@ -235,7 +301,7 @@ class _UserPageState extends State<UserPage> {
           .whereType<Map<String, dynamic>>()
           .where((stop) => stop['id'] == currentUserId)
           .map((stop) {
-             try {
+            try {
               final pos = stop['position'];
               if (pos != null && pos is GeoPoint) {
                 return LatLng(pos.latitude, pos.longitude);
@@ -251,30 +317,29 @@ class _UserPageState extends State<UserPage> {
           .whereType<LatLng>()
           .toList();
 
-       _cachedInitialPoints = <LatLng>[
-          if (allStops.isNotEmpty) allStops.first,
-          ...userStops,
-          if (allStops.length > 1) allStops.last,
-       ].toSet().toList();
+      _cachedInitialPoints = <LatLng>[
+        if (allStops.isNotEmpty) allStops.first,
+        ...userStops,
+        if (allStops.length > 1) allStops.last,
+      ].toSet().toList();
 
-       // Generate labels for the points
-       _cachedPointLabels.clear();
-       final startPos = allStops.isNotEmpty ? allStops.first : null;
-       final endPos = allStops.length > 1 ? allStops.last : null;
-       final userPos = userStops.isNotEmpty ? userStops.first : null;
+      // Generate labels for the points
+      _cachedPointLabels.clear();
+      final startPos = allStops.isNotEmpty ? allStops.first : null;
+      final endPos = allStops.length > 1 ? allStops.last : null;
+      final userPos = userStops.isNotEmpty ? userStops.first : null;
 
-       for (final p in _cachedInitialPoints) {
-          if (userPos != null && p == userPos) {
-             _cachedPointLabels.add('Durağım');
-          } else if (startPos != null && p == startPos) {
-             _cachedPointLabels.add('Başlangıç');
-          } else if (endPos != null && p == endPos) {
-             _cachedPointLabels.add('Bitiş');
-          } else {
-             _cachedPointLabels.add('Durak');
-          }
-       }
-
+      for (final p in _cachedInitialPoints) {
+        if (userPos != null && p == userPos) {
+          _cachedPointLabels.add('Durağım');
+        } else if (startPos != null && p == startPos) {
+          _cachedPointLabels.add('Başlangıç');
+        } else if (endPos != null && p == endPos) {
+          _cachedPointLabels.add('Bitiş');
+        } else {
+          _cachedPointLabels.add('Durak');
+        }
+      }
     } catch (e) {
       _cachedInitialPoints = [];
       _cachedPointLabels = [];
@@ -331,13 +396,14 @@ class _UserPageState extends State<UserPage> {
     } catch (e) {
       _cachedPolylinePoints = [];
     }
-    
+
     // Clear previous live state
     _vehiclePositionNotifier.value = null;
     _etaTextNotifier.value = "Hesaplanıyor...";
 
     // Start periodic ETA updates when a route is selected
     _startEtaTimer();
+    _startPersonalizedEta(routeId);
   }
 
   /// Calculate distance in km between two LatLng points using Haversine formula
@@ -683,15 +749,16 @@ class _UserPageState extends State<UserPage> {
               // print('[UserPage] ✅ Position data alındı: $pos');
               if (pos != null && pos is GeoPoint) {
                 final newPos = LatLng(pos.latitude, pos.longitude);
-                
+
                 // Update notifier instead of setState
                 // Check if changed to avoid unnecessary notifies (though ValueNotifier does this check mostly)
                 if (_vehiclePositionNotifier.value != newPos) {
-                   _vehiclePositionNotifier.value = newPos;
-                   _currentLiveVehiclePos = newPos; // Keep local sync for calculations
-                   
-                   // Trigger ETA update
-                   _updateEta();
+                  _vehiclePositionNotifier.value = newPos;
+                  _currentLiveVehiclePos =
+                      newPos; // Keep local sync for calculations
+
+                  // Trigger ETA update
+                  _updateEta();
                 }
               }
             }
@@ -712,42 +779,55 @@ class _UserPageState extends State<UserPage> {
     _liveLocationSubscription?.cancel();
     _liveLocationSubscription = null;
     _vehiclePositionNotifier.value = null;
+    _usePersonalizedEta = false;
+    _personalizedEtaSubscription?.cancel();
+    _personalizedEtaService.stop();
   }
 
   // --- Global Route Status Listener (Optimized) ---
   StreamSubscription<QuerySnapshot>? _activeRoutesSubscription;
-  
+
   void _startActiveRoutesListener() {
     _activeRoutesSubscription?.cancel();
     _activeRoutesSubscription = FirebaseFirestore.instance
         .collection('live_locations')
         .snapshots()
         .listen((snapshot) {
-           final newActiveIds = snapshot.docs
-              .map((d) => (d.data() as Map<String, dynamic>)['routeId'] as String? ?? '')
+          final newActiveIds = snapshot.docs
+              .map(
+                (d) =>
+                    (d.data() as Map<String, dynamic>)['routeId'] as String? ??
+                    '',
+              )
               .where((id) => id.isNotEmpty)
               .toSet();
-           
-           // Only update valid notifier if changed
-           if (_activeRoutesNotifier.value.length != newActiveIds.length || 
-               !_activeRoutesNotifier.value.containsAll(newActiveIds)) {
-             _activeRoutesNotifier.value = newActiveIds;
-           }
+
+          // Only update valid notifier if changed
+          if (_activeRoutesNotifier.value.length != newActiveIds.length ||
+              !_activeRoutesNotifier.value.containsAll(newActiveIds)) {
+            _activeRoutesNotifier.value = newActiveIds;
+          }
         });
   }
 
   @override
   void dispose() {
     _stopEtaTimer();
+    _notificationSubscription?.cancel();
     _activeRoutesSubscription?.cancel();
     _vehiclePositionNotifier.dispose();
     _etaTextNotifier.dispose();
     _activeRoutesNotifier.dispose();
     _rtaCalculator.clearPositionHistory();
+    _personalizedEtaService.dispose();
     super.dispose();
   }
 
   void _updateEta() {
+    if (_usePersonalizedEta) {
+      return;
+    }
+
     LatLng? targetLocation = _resolveTargetLocation();
 
     // Validation: Check all required inputs
@@ -772,13 +852,14 @@ class _UserPageState extends State<UserPage> {
     }
 
     void _updateSimpleEtaText(double dKm, double minutes) {
-       final text = 'Araç → Size: ${minutes.toStringAsFixed(0)} dk · ${dKm.toStringAsFixed(2)} km';
-       if (_etaTextNotifier.value != text) {
-         _etaTextNotifier.value = text;
-       }
-       // Update stats for dialog if needed (optional, keeping it simple)
-       _etaDistanceKm = dKm;
-       _etaMinutes = minutes;
+      final text =
+          'Araç → Size: ${minutes.toStringAsFixed(0)} dk · ${dKm.toStringAsFixed(2)} km';
+      if (_etaTextNotifier.value != text) {
+        _etaTextNotifier.value = text;
+      }
+      // Update stats for dialog if needed (optional, keeping it simple)
+      _etaDistanceKm = dKm;
+      _etaMinutes = minutes;
     }
 
     if (_routePoints.isEmpty) {
@@ -792,14 +873,19 @@ class _UserPageState extends State<UserPage> {
 
     try {
       // Use cached points if available to avoid re-parsing
-      final routeLatLngPoints = _cachedPolylinePoints.isNotEmpty ? _cachedPolylinePoints : <LatLng>[];
+      final routeLatLngPoints = _cachedPolylinePoints.isNotEmpty
+          ? _cachedPolylinePoints
+          : <LatLng>[];
 
       if (routeLatLngPoints.isEmpty) {
-         // Fallback parse if cache empty (shouldn't happen due to _selectRoute change)
-         // ... (omitted for brevity, relying on cache)
-         final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation!);
-         _updateSimpleEtaText(dKm, dKm/60.0*60.0);
-         return;
+        // Fallback parse if cache empty (shouldn't happen due to _selectRoute change)
+        // ... (omitted for brevity, relying on cache)
+        final dKm = _calculateDistance(
+          _currentLiveVehiclePos!,
+          targetLocation!,
+        );
+        _updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
+        return;
       }
 
       // Step 3: Call RTACalculator
@@ -814,15 +900,14 @@ class _UserPageState extends State<UserPage> {
       final etaMinutes =
           (fullEta['eta']['minutes'] as int) +
           ((fullEta['eta']['seconds'] as int) / 60.0);
-      
+
       final dist = fullEta['remainingDistance'] as double;
-      
+
       _updateSimpleEtaText(dist, etaMinutes);
-      
     } catch (e, stackTrace) {
       // Fallback
       final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation);
-      _updateSimpleEtaText(dKm, dKm/60.0*60.0);
+      _updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
     }
   }
 
@@ -862,7 +947,9 @@ class _UserPageState extends State<UserPage> {
                   ClipRect(
                     child: SharedMap(
                       editable: false,
-                      initialCenter: _resolveTargetLocation() ?? const LatLng(41.0082, 28.9784),
+                      initialCenter:
+                          _resolveTargetLocation() ??
+                          const LatLng(41.0082, 28.9784),
                       initialZoom: 15,
                       initialPoints: _cachedInitialPoints,
                       pointLabels: _cachedPointLabels,
@@ -959,7 +1046,6 @@ class _UserPageState extends State<UserPage> {
                 ),
               ),
 
-  
             // 🟦 ROTA LİSTESİ VE KULLANICI BİLGİSİ
             // ✅ Expanded YOK - Column içinde normal widget
             StreamBuilder<DocumentSnapshot>(
@@ -978,7 +1064,8 @@ class _UserPageState extends State<UserPage> {
                 final data = snapshot.data!.data() as Map<String, dynamic>;
                 final name = data['name'] ?? '';
                 final role = data['role'] ?? 'user';
-                final routeIds = (data['routeIds'] as List?)?.cast<String>() ?? [];
+                final routeIds =
+                    (data['routeIds'] as List?)?.cast<String>() ?? [];
 
                 return Padding(
                   padding: const EdgeInsets.all(12.0),
@@ -1072,19 +1159,16 @@ class _UserPageState extends State<UserPage> {
 
                       // Route list
                       _buildRoutesList(routeIds.whereType<String>().toList()),
-
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ],
+                    ],
+                  ),
+                );
+              },
             ),
-          ),
-        );
+          ],
+        ),
+      ),
+    );
   }
-
-
 
   Widget _buildRoutesList(List<String> routeIds) {
     if (routeIds.isEmpty) {
@@ -1142,12 +1226,7 @@ class _UserPageState extends State<UserPage> {
                     if (expanded) {
                       final pointsList = routeData['points'] as List? ?? [];
                       final driverId = routeData['driver_id'] as String?;
-                      _selectRoute(
-                        routeId,
-                        stopsList,
-                        pointsList,
-                        driverId,
-                      );
+                      _selectRoute(routeId, stopsList, pointsList, driverId);
                     }
                   },
                   child: Column(
@@ -1207,6 +1286,3 @@ class _UserPageState extends State<UserPage> {
         .snapshots();
   }
 }
-
-
-
