@@ -566,48 +566,48 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
 
           const Divider(height: 40, thickness: 2),
 
-          const Text("İstasyon Oluştur", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          SizedBox(height: 12),
-          const Text("Aşağıdaki alana odaklanınca harita istasyon seçim moduna geçer.", style: TextStyle(color: Colors.grey, fontSize: 12)),
+          // const Text("İstasyon Oluştur", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          // SizedBox(height: 12),
+          // const Text("Aşağıdaki alana odaklanınca harita istasyon seçim moduna geçer.", style: TextStyle(color: Colors.grey, fontSize: 12)),
 
-          TextField(
-            controller: _stationNameController,
-            decoration: const InputDecoration(labelText: "İstasyon Adı", border: OutlineInputBorder()),
-            onTap: () {
-               if (!_isCreatingStation) {
-                  setState(() => _isCreatingStation = true);
-                  _pushMapState(); // Switch map control to station marker
-               }
-            },
-          ),
+          // TextField(
+          //   controller: _stationNameController,
+          //   decoration: const InputDecoration(labelText: "İstasyon Adı", border: OutlineInputBorder()),
+          //   onTap: () {
+          //      if (!_isCreatingStation) {
+          //         setState(() => _isCreatingStation = true);
+          //         _pushMapState(); // Switch map control to station marker
+          //      }
+          //   },
+          // ),
           
-           if (_stationLocation != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                "İstasyon Konumu: ${_stationLocation!.latitude.toStringAsFixed(4)}, ${_stationLocation!.longitude.toStringAsFixed(4)}",
-                 style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green),
-              ),
-            ),
+          //  if (_stationLocation != null)
+          //   Padding(
+          //     padding: const EdgeInsets.symmetric(vertical: 8),
+          //     child: Text(
+          //       "İstasyon Konumu: ${_stationLocation!.latitude.toStringAsFixed(4)}, ${_stationLocation!.longitude.toStringAsFixed(4)}",
+          //        style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green),
+          //     ),
+          //   ),
 
-          const SizedBox(height: 12),
-          ElevatedButton.icon(
-            onPressed: () {
-                // Ensure we are in station mode before creating just in case
-                if (!_isCreatingStation) {
-                   setState(() => _isCreatingStation = true);
-                   _pushMapState();
-                }
-                _createStation();
-            },
-            icon: const Icon(Icons.location_on),
-            label: const Text("İstasyon Oluştur"),
-             style: ElevatedButton.styleFrom(
-               backgroundColor: _isCreatingStation ? Colors.green.shade100 : null
-             ),
-          ),
+          // const SizedBox(height: 12),
+          // ElevatedButton.icon(
+          //   onPressed: () {
+          //       // Ensure we are in station mode before creating just in case
+          //       if (!_isCreatingStation) {
+          //          setState(() => _isCreatingStation = true);
+          //          _pushMapState();
+          //       }
+          //       _createStation();
+          //   },
+          //   icon: const Icon(Icons.location_on),
+          //   label: const Text("İstasyon Oluştur"),
+          //    style: ElevatedButton.styleFrom(
+          //      backgroundColor: _isCreatingStation ? Colors.green.shade100 : null
+          //    ),
+          // ),
           
-          const SizedBox(height: 50),
+          // const SizedBox(height: 50),
         ],
       ),
     );
