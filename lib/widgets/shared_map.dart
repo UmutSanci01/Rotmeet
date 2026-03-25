@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart'; // for listEquals
+import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 // optional: install flutter_map_cancellable_tile_provider and import here to improve web tile performance
 // import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
@@ -15,97 +17,124 @@ class SharedMap extends StatefulWidget {
   final List<LatLng>? initialPolylinePoints;
   final void Function(List<LatLng> points)? onRouteSaved;
   final LatLng? initialCenter;
+  final LatLng? livePosition;
+  final List<LatLng>? livePositions;
   final double initialZoom;
+  final void Function(LatLng point)? onTap;
+  final LatLng? selectedMarker;
+  final bool showControls;
 
   const SharedMap({
     super.key,
     this.editable = false,
     this.initialPoints,
-    this.initialPolylinePoints,
     this.onRouteSaved,
     this.initialCenter,
+    this.livePosition,
+    this.livePositions,
     this.initialZoom = 13.0,
+    this.initialPolylinePoints,
+    this.onTap,
+    this.selectedMarker,
+    this.showControls = true,
+    this.hideMapTiles = false,
+    this.pointLabels,
+    this.markerBuilder,
+    this.autoCenter = true,
+    this.livePositionNotifier,
+    this.onMarkerTap,
+    this.autoCalculateRoute = true,
   });
 
+  final bool autoCalculateRoute;
+  final void Function(int index, LatLng point)? onMarkerTap;
+
+  final bool autoCenter;
+
+  final bool hideMapTiles;
+  final List<String>? pointLabels;
+  /// Custom builder for markers. If provided, overrides default marker rendering.
+  /// Returns the widget to be displayed inside the Marker.
+  final Widget Function(BuildContext context, int index, LatLng point)? markerBuilder;
+  
+  /// Notifier for real-time single vehicle position updates without rebuilding the map
+  final ValueListenable<LatLng?>? livePositionNotifier;
+
   @override
-  State<SharedMap> createState() => _SharedMapState();
+  State<SharedMap> createState() => SharedMapState();
 
-  static void addUserMarker(String uid, LatLng latLng) {
-
-  }
+  static void addUserMarker(String uid, LatLng latLng) {}
 }
 
-class _SharedMapState extends State<SharedMap> {
+class SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
-  List<LatLng> _polylinePoints = [];
+  List<Polyline> _routePolylines = []; // Multi-colored polylines for legs
+
+  final List<Color> legColors = [Colors.blue, Colors.red, Colors.green, Colors.orange, Colors.purple, Colors.teal, Colors.pink];
+
+  List<LatLng> get routePoints => _points; // Fallback for compatibility
+
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
     _points = widget.initialPoints ?? [];
-    _polylinePoints = widget.initialPolylinePoints ?? [];
+    // initialize route polylines from provided initialPolylinePoints if present
+    if (widget.initialPolylinePoints != null && widget.initialPolylinePoints!.isNotEmpty) {
+      _routePolylines = [Polyline(points: widget.initialPolylinePoints!, color: Colors.blueAccent, strokeWidth: 5.0)];
+    } else {
+      _routePolylines = [];
+    }
+
+    // if no initial polyline provided but we have >1 points, attempt OSRM
+    if (_routePolylines.isEmpty && _points.length > 1) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => calculateRoute());
+    }
   }
 
   @override
   void didUpdateWidget(covariant SharedMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // If parent provided new points (e.g. loaded from Firestore), update internal state
-    if (widget.initialPoints != oldWidget.initialPoints) {
+    // If parent passes new points, update internal points list so markers refresh
+    final newPoints = widget.initialPoints ?? [];
+    // Use listEquals to avoid resetting if the content is the same
+    if (!listEquals(newPoints, oldWidget.initialPoints)) {
       setState(() {
-        _points = widget.initialPoints ?? [];
+        _points = List.from(newPoints);
       });
-      // Auto-fit map bounds to all points if points were loaded
-      if (_points.isNotEmpty) {
-        _fitBounds();
+      // when points change, try to fetch a road-following route
+      if (_points.length > 1) {
+        calculateRoute();
+      } else {
+        setState(() {
+          _routePolylines = [];
+        });
+      }
+      if (widget.autoCenter && _points.isNotEmpty) {
+        try {
+          _mapController.move(_points.first, widget.initialZoom);
+        } catch (_) {}
       }
     }
+    // If parent provided/updated a precomputed polyline, sync it
     if (widget.initialPolylinePoints != oldWidget.initialPolylinePoints) {
       setState(() {
-        _polylinePoints = widget.initialPolylinePoints ?? [];
+        if (widget.initialPolylinePoints != null && widget.initialPolylinePoints!.isNotEmpty) {
+          _routePolylines = [Polyline(points: widget.initialPolylinePoints!, color: Colors.blueAccent, strokeWidth: 5.0)];
+        } else {
+          _routePolylines = [];
+        }
       });
     }
-  }
-
-  void _fitBounds() {
-    if (_points.isEmpty) return;
-    
-    // Compute bounding box from all points
-    double minLat = _points.first.latitude;
-    double maxLat = _points.first.latitude;
-    double minLng = _points.first.longitude;
-    double maxLng = _points.first.longitude;
-
-    for (final point in _points) {
-      minLat = minLat > point.latitude ? point.latitude : minLat;
-      maxLat = maxLat < point.latitude ? point.latitude : maxLat;
-      minLng = minLng > point.longitude ? point.longitude : minLng;
-      maxLng = maxLng < point.longitude ? point.longitude : maxLng;
+    // If initial center changed, move map
+    if (widget.initialCenter != null &&
+        widget.initialCenter != oldWidget.initialCenter) {
+      try {
+        _mapController.move(widget.initialCenter!, widget.initialZoom);
+      } catch (_) {}
     }
-
-    // Center and compute zoom to fit bounds with padding
-    final center = LatLng((minLat + maxLat) / 2, (minLng + maxLng) / 2);
-    final distance = const Distance().distance(
-      LatLng(minLat, minLng),
-      LatLng(maxLat, maxLng),
-    );
-
-    // Compute zoom level based on distance (rough estimate)
-    final zoom = _computeZoomForDistance(distance);
-
-    // Use mapController to animate to the new center and zoom
-    _mapController.move(center, zoom);
-  }
-
-  double _computeZoomForDistance(double distanceMeters) {
-    // Rough formula: 360 / (2^(zoom+8)) * metersPerPixel ≈ distanceMeters
-    // For a typical screen width ~400px, this gives us a reasonable zoom
-    if (distanceMeters < 500) return 15.0;
-    if (distanceMeters < 2000) return 13.0;
-    if (distanceMeters < 10000) return 11.0;
-    if (distanceMeters < 50000) return 9.0;
-    return 7.0;
   }
 
   @override
@@ -114,72 +143,16 @@ class _SharedMapState extends State<SharedMap> {
     super.dispose();
   }
 
-  Future<void> _tryAddPoint(LatLng point) async {
-    // Check if point is on land using Nominatim reverse geocoding
-    final onLand = await _isOnLand(point);
-    if (!onLand) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Seçilen nokta kara değil — lütfen başka bir nokta seçin.')));
-      return;
-    }
-
-    // Point passed validation, add it to the route
+  void _addPoint(LatLng point) {
     setState(() {
       _points.add(point);
     });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Nokta eklendi (${_points.length} toplam)')),
-    );
-  }
-
-  Future<bool> _isOnLand(LatLng point) async {
-    try {
-      final url = Uri.parse('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.latitude}&lon=${point.longitude}&zoom=18');
-      final resp = await http.get(
-        url, 
-        headers: {'User-Agent': 'RotmeetApp/1.0 (+https://example.com)'}
-      ).timeout(const Duration(seconds: 5));
-      
-      if (resp.statusCode != 200) return false;
-      
-      final jsonBody = json.decode(resp.body) as Map<String, dynamic>;
-      
-      // Check for error responses
-      if (jsonBody.containsKey('error')) return false;
-      
-      // Get address classification (e.g., "water", "forest", "building", "road", etc.)
-      final addressClass = jsonBody['address_type'] as String?;
-      final displayName = jsonBody['display_name'] as String?;
-      
-      // Reject water bodies, natural features, parks (unless they have a specific address)
-      if (addressClass != null) {
-        final landExcludeList = ['water', 'waterway', 'bay', 'sea', 'lake', 'river', 'ocean', 'wetland', 'glacier'];
-        if (landExcludeList.contains(addressClass.toLowerCase())) {
-          return false;
-        }
-      }
-      
-      // If display_name exists and doesn't just say "water" or similar, consider it land
-      if (displayName != null && displayName.isNotEmpty && !displayName.toLowerCase().contains('water')) {
-        return true;
-      }
-      
-      // If address exists (building, street, city, etc.), it's land
-      final address = jsonBody['address'] as Map<String, dynamic>?;
-      if (address != null && address.isNotEmpty) {
-        return true;
-      }
-      
-      return false;
-    } catch (e) {
-      // On timeout or network error, allow point (don't block admin workflows)
-      return true;
-    }
   }
 
   void _clearPoints() {
     setState(() {
       _points.clear();
+      _routePolylines.clear();
     });
   }
 
@@ -190,90 +163,387 @@ class _SharedMapState extends State<SharedMap> {
     );
   }
 
+  Future<void> calculateRoute() async {
+    // Disable route calculation if explicitly non-editable and initial points provided,
+    // or if the user requested to strictly use points array.
+    // For now, if we have initialPolylinePoints, we assume the route is already set and shouldn't be recalculated.
+    // Disable route calculation only if autoCalculateRoute is false.
+    // We ignore initialPolylinePoints here because if calculateRoute is called explicitly (or via auto-calc),
+    // it implies we want to overwrite the initial/static route.
+    if (!widget.autoCalculateRoute) return;
+    
+    if (_points.length < 2) return;
+    try {
+      // OSRM expects lon,lat pairs
+      final coords = _points
+          .map((p) => '${p.longitude},${p.latitude}')
+          .join(';');
+      
+      // Create radiuses parameter: 50 metres for each point to allow snapping to nearby roads
+      final radiuses = List.filled(_points.length, 50).join(';');
+      
+      // Use /trip endpoint for TSP (Traveling Salesman Problem) optimization
+      // source=first&destination=last locks the start and end points
+      final url = Uri.parse(
+        'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last&roundtrip=false&steps=true',
+      );
+      
+      final res = await http.get(url).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final body = json.decode(res.body) as Map<String, dynamic>;
+        // Parse legs for multi-colored polylines
+        final List<Polyline> routePolylines = [];
+        if (body.containsKey('trips') && (body['trips'] as List).isNotEmpty) {
+          final trip = body['trips'][0] as Map<String, dynamic>;
+          if (trip.containsKey('legs') && trip['legs'] is List) {
+            final legs = trip['legs'] as List;
+            for (int i = 0; i < legs.length; i++) {
+              final leg = legs[i] as Map<String, dynamic>;
+              if (leg.containsKey('steps') && leg['steps'] is List) {
+                final steps = leg['steps'] as List;
+                final List<LatLng> legPoints = [];
+                for (final step in steps) {
+                  if (step is Map && step.containsKey('geometry') && step['geometry'] is Map) {
+                    final geometry = step['geometry'] as Map;
+                    if (geometry.containsKey('coordinates') && geometry['coordinates'] is List) {
+                      final coords = geometry['coordinates'] as List;
+                      for (final coord in coords) {
+                        if (coord is List && coord.length >= 2) {
+                          final lon = (coord[0] as num).toDouble();
+                          final lat = (coord[1] as num).toDouble();
+                          legPoints.add(LatLng(lat, lon));
+                        }
+                      }
+                    }
+                  }
+                }
+                if (legPoints.isNotEmpty) {
+                  routePolylines.add(Polyline(
+                    points: legPoints,
+                    color: legColors[i % legColors.length],
+                    strokeWidth: 5.0,
+                  ));
+                }
+              }
+            }
+          }
+        }
+        
+        setState(() {
+          _routePolylines = routePolylines;
+        });
+        
+        // Optional: Log the optimized waypoint order from the response
+        if (body.containsKey('waypoints') && body['waypoints'] is List) {
+          final waypoints = body['waypoints'] as List;
+          debugPrint('🛣️ OSRM Optimized waypoint order: ${waypoints.map((w) => w['waypoint_index']).toList()}');
+        }
+        return;
+      }
+    } catch (e) {
+      // ignore and fallthrough to clearing route
+      debugPrint("❌ Route calculation error: $e");
+    }
+  // if anything fails, clear routePolylines so UI falls back to direct lines
+    // if (mounted) setState(() => _routePolylines = []); // Optional: keep direct lines if failed
+  }
+
+  void fitBounds(List<LatLng> points) {
+    if (points.isEmpty) return;
+    try {
+      if (points.length == 1) {
+        _mapController.move(points.first, 16.0); // Closer zoom for single point
+      } else {
+        final bounds = LatLngBounds.fromPoints(points);
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.all(50),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint("FitBounds error: $e");
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final center = widget.initialCenter ?? const LatLng(41.0082, 28.9784); // İstanbul default
+    final center =
+        widget.initialCenter ??
+        const LatLng(41.0082, 28.9784); // İstanbul default
 
     return Column(
       children: [
-        Container(
-          height: 300,
-          margin: const EdgeInsets.symmetric(vertical: 16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey[400]!, width: 2),
-          ),
-          child: FlutterMap(
-            mapController: _mapController,
-              options: MapOptions(
-              initialCenter: center,
-              initialZoom: widget.initialZoom,
-              onTap: widget.editable ? (_, latlng) => _tryAddPoint(latlng) : null,
-              interactionOptions: InteractionOptions(
-                flags: ~InteractiveFlag.doubleTapZoom,
-              ),
+        Expanded(
+          child: Container(
+            margin: const EdgeInsets.all(0),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey[300]!, width: 1.5),
             ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.example.rotmeet',
-              ),
-              MarkerLayer(
-                markers: [
-                  for (int i = 0; i < _points.length; i++)
-                    Marker(
-                      point: _points[i],
-                      width: 50,
-                      height: 50,
-                      child: GestureDetector(
-                        onLongPress: widget.editable
-                            ? () {
-                                setState(() => _points.removeAt(i));
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Stack(
+                children: [
+                  FlutterMap(
+                    mapController: _mapController,
+                    options: MapOptions(
+                      initialCenter: center,
+                      initialZoom: 14.0,
+                      minZoom: 10.0,
+                      maxZoom: 18.0,
+                      onTap: widget.editable
+                          ? (_, latlng) {
+                              if (widget.onTap != null) {
+                                widget.onTap!(latlng); // AdminPage konumu alır
+                              } else {
+                                _addPoint(latlng); // Normal rota çizimi
                               }
-                            : null,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Icon(
-                              Icons.location_on,
-                              color: Colors.red,
-                              size: 32,
+                            }
+                          : null,
+                      interactionOptions: InteractionOptions(
+                        flags: ~InteractiveFlag.doubleTapZoom,
+                      ),
+                    ),
+                    children: [
+                      if (!widget.hideMapTiles)
+                        TileLayer(
+                          tileProvider: CancellableNetworkTileProvider(),
+                          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'com.example.rotmeet',
+                        ),
+                      // If we've fetched a road-following route, draw it. Otherwise
+                      // draw a straight polyline between the points (useful in edit mode).
+                      if (_routePolylines.isNotEmpty)
+                        PolylineLayer(
+                          polylines: _routePolylines,
+                        )
+                      else if (_points.length > 1)
+                        PolylineLayer(
+                          polylines: [
+                            Polyline(
+                              points: _points,
+                              color: Colors.blue,
+                              strokeWidth: 2.5,
                             ),
-                            Positioned(
-                              top: 0,
-                              child: Container(
-                                width: 20,
-                                height: 20,
-                                decoration: BoxDecoration(
-                                  color: Colors.blue,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    '${i + 1}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
+                          ],
+                        ),
+                      if (widget.selectedMarker != null)
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: widget.selectedMarker!,
+                              width: 40,
+                              height: 40,
+                              child: const Icon(
+                                Icons.location_pin,
+                                color: Colors.red,
+                                size: 40,
+                              ),
+                            ),
+                          ],
+                        ),
+
+                      // Markers for stops
+                      MarkerLayer(
+                        markers: [
+                          for (int i = 0; i < _points.length; i++)
+                            Marker(
+                              point: _points[i],
+                              width: 60,
+                              height: 60,
+                                child: GestureDetector(
+                                    onTap: () {
+                                      widget.onMarkerTap?.call(i, _points[i]);
+                                    },
+                                    onLongPress: widget.editable
+                                        ? () {
+                                            setState(() => _points.removeAt(i));
+                                          }
+                                        : null,
+                                child: widget.markerBuilder != null
+                                    ? widget.markerBuilder!(context, i, _points[i])
+                                    : Column(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: (_points.length == 1) 
+                                                  ? Colors.red 
+                                                  : (i == 0
+                                                      ? Colors.green
+                                                      : (i == _points.length - 1
+                                                          ? Colors.red
+                                                          : Colors.purple)),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              (widget.pointLabels != null && i < widget.pointLabels!.length)
+                                                  ? widget.pointLabels![i]
+                                                  : (_points.length == 1 
+                                                      ? 'Konum' 
+                                                      : (i == 0
+                                                          ? 'Başlangıç'
+                                                          : (i == _points.length - 1
+                                                              ? 'Bitiş'
+                                                              : '${i}'))), 
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          Icon(
+                                            (widget.pointLabels != null && i < widget.pointLabels!.length)
+                                                ? Icons.location_on
+                                                : (_points.length == 1
+                                                    ? Icons.location_pin
+                                                    : (i == 0
+                                                        ? Icons.play_circle_filled
+                                                        : (i == _points.length - 1
+                                                            ? Icons.flag
+                                                            : Icons.location_on))),
+                                            color: (_points.length == 1)
+                                                ? Colors.red
+                                                : (i == 0
+                                                    ? Colors.green
+                                                    : (i == _points.length - 1
+                                                        ? Colors.red
+                                                        : Colors.orange)),
+                                            size: 30,
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                            ),
+                        ],
+                      ),
+
+                      // live vehicle markers: prefer `livePositions` (multiple),
+                      // otherwise check `livePositionNotifier`, finally `livePosition`.
+                      if ((widget.livePositions?.isNotEmpty ?? false))
+                        MarkerLayer(
+                          markers: widget.livePositions!
+                              .map(
+                                (p) => Marker(
+                                  point: p,
+                                  width: 44,
+                                  height: 44,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: Colors.black,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(color: Colors.black26, blurRadius: 4),
+                                      ],
+                                    ),
+                                    padding: const EdgeInsets.all(6),
+                                    child: const Icon(
+                                      Icons.directions_car,
+                                      color: Colors.yellow,
+                                      size: 16,
                                     ),
                                   ),
+                                ),
+                              )
+                              .toList(),
+                        )
+                      else if (widget.livePositionNotifier != null)
+                         ValueListenableBuilder<LatLng?>(
+                           valueListenable: widget.livePositionNotifier!,
+                           builder: (context, pos, child) {
+                             if (pos == null) return const SizedBox.shrink();
+                             return MarkerLayer(
+                               markers: [
+                                 Marker(
+                                   point: pos,
+                                   width: 48,
+                                   height: 48,
+                                   child: Container(
+                                     decoration: BoxDecoration(
+                                       color: Colors.black,
+                                       shape: BoxShape.circle,
+                                       boxShadow: const [
+                                         BoxShadow(color: Colors.black26, blurRadius: 4),
+                                       ],
+                                     ),
+                                     padding: const EdgeInsets.all(6),
+                                     child: const Icon(
+                                       Icons.directions_car,
+                                       color: Colors.yellow,
+                                       size: 18,
+                                     ),
+                                   ),
+                                 ),
+                               ],
+                             );
+                           },
+                         )
+                      else if (widget.livePosition != null)
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: widget.livePosition!,
+                              width: 48,
+                              height: 48,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.black,
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(color: Colors.black26, blurRadius: 4),
+                                  ],
+                                ),
+                                padding: const EdgeInsets.all(6),
+                                child: const Icon(
+                                  Icons.directions_car,
+                                  color: Colors.yellow,
+                                  size: 18,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                      ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Column(
+                      children: [
+                        FloatingActionButton.small(
+                          heroTag: "zoomIn",
+                          backgroundColor: Colors.white,
+                          child: const Icon(Icons.add, color: Colors.blueAccent),
+                          onPressed: () {
+                              final zoom = _mapController.camera.zoom + 1;
+                              _mapController.move(_mapController.camera.center, zoom);
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        FloatingActionButton.small(
+                          heroTag: "zoomOut",
+                          backgroundColor: Colors.white,
+                          child: const Icon(Icons.remove, color: Colors.blueAccent),
+                          onPressed: () {
+                              final zoom = _mapController.camera.zoom - 1;
+                              _mapController.move(_mapController.camera.center, zoom);
+                          },
+                        ),
+                      ],
                     ),
+                  ),
                 ],
               ),
-              if (_polylinePoints.isNotEmpty)
-                PolylineLayer(
-                  polylines: [Polyline(points: _polylinePoints, color: Colors.blue, strokeWidth: 4.0)],
-                ),
-            ],
+            ),
           ),
         ),
-        if (widget.editable)
+        if (widget.editable && widget.showControls)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
             child: Row(
@@ -285,13 +555,14 @@ class _SharedMapState extends State<SharedMap> {
                   label: const Text('Temizle'),
                 ),
                 ElevatedButton.icon(
+                  onPressed: _points.length > 1 ? calculateRoute : null,
+                  icon: const Icon(Icons.route),
+                  label: const Text('Rota'),
+                ),
+                ElevatedButton.icon(
                   onPressed: _points.isNotEmpty ? _saveRoute : null,
                   icon: const Icon(Icons.save),
                   label: const Text('Kaydet'),
-                ),
-                Text(
-                  'Noktalar: ${_points.length}',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
