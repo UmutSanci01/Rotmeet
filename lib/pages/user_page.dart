@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import '../widgets/shared_map.dart';
 import '../widgets/chat_panel.dart';
@@ -10,9 +11,12 @@ import 'package:geolocator/geolocator.dart';
 import 'dart:math' as math;
 import 'dart:async';
 import '../utils/rta_calculator.dart';
+import '../models/app_notification.dart';
 import '../models/personalized_eta_state.dart';
 import '../services/in_app_notification_service.dart';
 import '../services/personalized_eta_service.dart';
+import '../services/driver_notification_service.dart';
+import '../models/driver_notification.dart';
 import '../widgets/user/route_list_item.dart';
 import '../widgets/user/driver_info_card.dart';
 import '../widgets/user/stop_eta_list.dart';
@@ -55,14 +59,22 @@ class _UserPageState extends State<UserPage> {
   final ValueNotifier<String> _etaTextNotifier = ValueNotifier(
     "Araç bekleniyor...",
   );
+  final ValueNotifier<PersonalizedEtaState?> _etaStateNotifier = ValueNotifier(
+    null,
+  );
   final ValueNotifier<Set<String>> _activeRoutesNotifier = ValueNotifier({});
   late final PersonalizedEtaService _personalizedEtaService;
   final InAppNotificationService _notificationService =
       InAppNotificationService();
+  final DriverNotificationService _driverNotificationService =
+      DriverNotificationService();
   StreamSubscription<PersonalizedEtaState>? _personalizedEtaSubscription;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
   _notificationSubscription;
   final Set<String> _seenNotificationIds = <String>{};
+  final ValueNotifier<List<AppNotification>> _notificationListNotifier =
+      ValueNotifier(<AppNotification>[]);
+  final ValueNotifier<int> _unreadCountNotifier = ValueNotifier(0);
   bool _usePersonalizedEta = false;
 
   // Fix: Cache Stream to prevent rebuild loops
@@ -93,28 +105,69 @@ class _UserPageState extends State<UserPage> {
     if (uid == null) return;
 
     _notificationSubscription?.cancel();
-    _notificationSubscription = _notificationService.watchUnread(uid).listen((
+    _notificationSubscription = _notificationService.watchAll(uid).listen((
       snap,
     ) {
+      final allNotifications =
+          snap.docs.map(AppNotification.fromDoc).toList(growable: false)
+            ..sort((a, b) {
+              final aMs = a.createdAt?.millisecondsSinceEpoch ?? 0;
+              final bMs = b.createdAt?.millisecondsSinceEpoch ?? 0;
+              return bMs.compareTo(aMs);
+            });
+      _notificationListNotifier.value = allNotifications;
+      _unreadCountNotifier.value = allNotifications
+          .where((n) => !n.read)
+          .length;
+
       for (final doc in snap.docs) {
         if (_seenNotificationIds.contains(doc.id)) {
           continue;
         }
-        _seenNotificationIds.add(doc.id);
 
         final data = doc.data();
+        final isRead = data['read'] == true;
+        if (isRead) {
+          continue;
+        }
+
+        _seenNotificationIds.add(doc.id);
         final message = (data['message'] ?? 'Bildirim').toString();
+        final type = (data['type'] ?? '').toString();
+
+        // 🔔 Haptic feedback
+        if (type == 'factory_arrived') {
+          HapticFeedback.heavyImpact();
+        } else if (type == 'my_stop_arrived') {
+          HapticFeedback.mediumImpact();
+        } else {
+          HapticFeedback.lightImpact();
+        }
 
         if (mounted) {
+          final icon = type == 'factory_arrived'
+              ? '🏭'
+              : type == 'my_stop_arrived'
+              ? '📍'
+              : '🔔';
+
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(message),
-              duration: const Duration(seconds: 2),
+              content: Text('$icon $message'),
+              duration: const Duration(seconds: 3),
+              backgroundColor: type == 'factory_arrived'
+                  ? Colors.orange.shade700
+                  : Colors.blue.shade600,
+              action: SnackBarAction(
+                label: 'Kapat',
+                textColor: Colors.white,
+                onPressed: () {
+                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                },
+              ),
             ),
           );
         }
-
-        _notificationService.markRead(doc.id);
       }
     });
   }
@@ -125,12 +178,16 @@ class _UserPageState extends State<UserPage> {
 
     _personalizedEtaSubscription?.cancel();
     _usePersonalizedEta = true;
+    _etaStateNotifier.value = PersonalizedEtaState.waiting(
+      'Rota verisi hazırlanıyor...',
+    );
 
     _personalizedEtaSubscription = _personalizedEtaService
         .watch(routeId: routeId, userId: uid)
         .listen((state) {
           if (!mounted) return;
 
+          _etaStateNotifier.value = state;
           _etaDistanceKm = state.distanceKm;
           _etaMinutes = state.etaMinutes;
           _etaTextNotifier.value = state.text;
@@ -780,6 +837,7 @@ class _UserPageState extends State<UserPage> {
     _liveLocationSubscription = null;
     _vehiclePositionNotifier.value = null;
     _usePersonalizedEta = false;
+    _etaStateNotifier.value = null;
     _personalizedEtaSubscription?.cancel();
     _personalizedEtaService.stop();
   }
@@ -817,10 +875,203 @@ class _UserPageState extends State<UserPage> {
     _activeRoutesSubscription?.cancel();
     _vehiclePositionNotifier.dispose();
     _etaTextNotifier.dispose();
+    _etaStateNotifier.dispose();
     _activeRoutesNotifier.dispose();
+    _notificationListNotifier.dispose();
+    _unreadCountNotifier.dispose();
     _rtaCalculator.clearPositionHistory();
     _personalizedEtaService.dispose();
     super.dispose();
+  }
+
+  String _formatNotificationTime(DateTime? dt) {
+    if (dt == null) {
+      return '--:--';
+    }
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final mo = dt.month.toString().padLeft(2, '0');
+    return '$d.$mo $h:$m';
+  }
+
+  Future<void> _markAllNotificationsRead() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    final unreadIds = _notificationListNotifier.value
+        .where((n) => !n.read)
+        .map((n) => n.id)
+        .toList(growable: false);
+
+    await _notificationService.markAllRead(
+      userId: uid,
+      notificationIds: unreadIds,
+    );
+  }
+
+  Future<void> _markAllDriverNotificationsRead(
+    List<DriverNotification> notifications,
+  ) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    final unreadIds = notifications
+        .where((n) => !n.isRead)
+        .map((n) => n.id)
+        .toList(growable: false);
+
+    if (unreadIds.isEmpty) return;
+
+    await _driverNotificationService.markNotificationsAsRead(uid, unreadIds);
+  }
+
+  void _openNotificationsCenter() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.65,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Bildirimler Merkezi',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
+                      StreamBuilder<List<DriverNotification>>(
+                        stream: _driverNotificationService.getUserNotifications(
+                          uid,
+                        ),
+                        builder: (context, snapshot) {
+                          final notifications = snapshot.data ?? [];
+                          return TextButton(
+                            onPressed: () {
+                              _markAllDriverNotificationsRead(notifications);
+                            },
+                            child: const Text('Tümünü Okundu Yap'),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: StreamBuilder<List<DriverNotification>>(
+                    stream: _driverNotificationService.getUserNotifications(
+                      uid,
+                    ),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+
+                      if (snapshot.hasError) {
+                        return Center(child: Text('Hata: ${snapshot.error}'));
+                      }
+
+                      final notifications = snapshot.data ?? [];
+
+                      if (notifications.isEmpty) {
+                        return const Center(
+                          child: Text('Henüz bildiriminiz yok.'),
+                        );
+                      }
+
+                      return ListView.separated(
+                        itemCount: notifications.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final n = notifications[index];
+
+                          return ListTile(
+                            onTap: () {
+                              if (!n.isRead) {
+                                _driverNotificationService
+                                    .markSingleNotificationAsRead(n.id);
+                              }
+                            },
+                            leading: CircleAvatar(
+                              backgroundColor: n.isRead
+                                  ? Colors.grey.shade300
+                                  : Colors.orange.shade600,
+                              child: Icon(
+                                Icons.drive_eta,
+                                color: n.isRead
+                                    ? Colors.grey.shade700
+                                    : Colors.white,
+                                size: 18,
+                              ),
+                            ),
+                            title: Text(
+                              'Şoför Bildirimi',
+                              style: TextStyle(
+                                fontWeight: n.isRead
+                                    ? FontWeight.w500
+                                    : FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  n.message,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4.0),
+                                  child: Text(
+                                    _formatNotificationTime(n.timestamp),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            isThreeLine: true,
+                            trailing: n.isRead
+                                ? null
+                                : Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Colors.orange.shade600,
+                                    ),
+                                  ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _updateEta() {
@@ -928,6 +1179,45 @@ class _UserPageState extends State<UserPage> {
       appBar: AppBar(
         title: const Text('Kullanıcı Sayfası'),
         actions: [
+          ValueListenableBuilder<int>(
+            valueListenable: _unreadCountNotifier,
+            builder: (context, unreadCount, _) {
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.notifications),
+                    onPressed: _openNotificationsCenter,
+                  ),
+                  if (unreadCount > 0)
+                    Positioned(
+                      right: 8,
+                      top: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.red,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        constraints: const BoxConstraints(minWidth: 18),
+                        child: Text(
+                          unreadCount > 99 ? '99+' : unreadCount.toString(),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.logout),
             onPressed: () => _signOut(context),
@@ -964,36 +1254,63 @@ class _UserPageState extends State<UserPage> {
                   Positioned(
                     top: 12,
                     left: 12,
-                    child: ValueListenableBuilder<String>(
-                      valueListenable: _etaTextNotifier,
-                      builder: (context, etaText, _) {
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.6),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.timer,
-                                color: Colors.white,
-                                size: 16,
+                    child: ValueListenableBuilder<PersonalizedEtaState?>(
+                      valueListenable: _etaStateNotifier,
+                      builder: (context, etaState, _) {
+                        return ValueListenableBuilder<String>(
+                          valueListenable: _etaTextNotifier,
+                          builder: (context, etaText, __) {
+                            final phaseText = etaState == null
+                                ? 'Bekleniyor'
+                                : etaState.phase == EtaPhase.toMyStop
+                                ? 'Hedef: Durağınız'
+                                : etaState.phase == EtaPhase.toFactory
+                                ? 'Hedef: Fabrika'
+                                : 'Bekleniyor';
+
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                etaText,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.6),
+                                borderRadius: BorderRadius.circular(8),
                               ),
-                            ],
-                          ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.timer,
+                                        color: Colors.white,
+                                        size: 16,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        etaText,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    phaseText,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
                         );
                       },
                     ),

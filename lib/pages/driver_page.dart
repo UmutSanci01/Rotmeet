@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../widgets/shared_map.dart';
 import '../widgets/chat_panel.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -9,6 +10,7 @@ import 'login_page.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../services/route_session_service.dart';
+import '../services/driver_notification_service.dart';
 
 class DriverPage extends StatefulWidget {
   const DriverPage({super.key});
@@ -19,6 +21,7 @@ class DriverPage extends StatefulWidget {
 
 class _DriverPageState extends State<DriverPage> {
   String? _selectedRouteId;
+  String? _selectedRouteName;
   List<dynamic> _selectedStops = [];
   List<dynamic> _routePoints = [];
   final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
@@ -48,6 +51,10 @@ class _DriverPageState extends State<DriverPage> {
   String? _currentDriverName;
   bool _showChat = false;
   final RouteSessionService _routeSessionService = RouteSessionService();
+  final DriverNotificationService _driverNotificationService = DriverNotificationService();
+  final Set<String> _notifiedStopPassengerIds = <String>{};
+  bool _isArrivalCheckRunning = false;
+  static const double _arrivalRadiusMeters = 100;
 
   @override
   void dispose() {
@@ -105,6 +112,7 @@ class _DriverPageState extends State<DriverPage> {
     String routeId,
     List<dynamic>? stops,
     List<dynamic>? points,
+    String? routeName,
   ) {
     debugPrint('[DriverPage] 📍 Rota seçimi:');
     debugPrint('  Route ID: $routeId');
@@ -134,6 +142,7 @@ class _DriverPageState extends State<DriverPage> {
 
     setState(() {
       _selectedRouteId = routeId;
+      _selectedRouteName = routeName;
       _selectedStops = stops ?? [];
       _routePoints = points ?? [];
       _selectedPassengerId = null;
@@ -189,10 +198,95 @@ class _DriverPageState extends State<DriverPage> {
   List<String> _extractPassengerIdsFromStops(List<dynamic> stops) {
     return stops
         .whereType<Map<String, dynamic>>()
-        .map((stop) => stop['id']?.toString() ?? '')
+        .map((stop) {
+          final id = stop['id'] ?? stop['userId'] ?? stop['passengerId'] ?? '';
+          return id.toString();
+        })
         .where((id) => id.isNotEmpty && id != _uid)
         .toSet()
         .toList();
+  }
+
+  List<_PassengerStopInfo> _extractPassengerStops(List<dynamic> stops) {
+    return stops
+        .whereType<Map<String, dynamic>>()
+        .map((stop) {
+          final passengerId =
+              (stop['id'] ?? stop['userId'] ?? stop['passengerId'] ?? '')
+                  .toString();
+          if (passengerId.isEmpty || passengerId == _uid) {
+            return null;
+          }
+
+          LatLng? pos;
+          final p = stop['position'];
+          if (p is GeoPoint) {
+            pos = LatLng(p.latitude, p.longitude);
+          } else {
+            final lat = stop['lat'];
+            final lon = stop['lon'];
+            if (lat != null && lon != null) {
+              pos = LatLng((lat as num).toDouble(), (lon as num).toDouble());
+            }
+          }
+
+          if (pos == null) {
+            return null;
+          }
+
+          final stopName =
+              (stop['stationName'] ??
+                      stop['stopName'] ??
+                      stop['durakName'] ??
+                      stop['name'] ??
+                      'Durak')
+                  .toString();
+
+          return _PassengerStopInfo(
+            passengerId: passengerId,
+            stopName: stopName,
+            position: pos,
+          );
+        })
+        .whereType<_PassengerStopInfo>()
+        .toList();
+  }
+
+  Future<void> _checkStopArrivalNotifications(LatLng currentPos) async {
+    if (_selectedRouteId == null || _isArrivalCheckRunning) {
+      return;
+    }
+
+    _isArrivalCheckRunning = true;
+    final distance = const Distance();
+
+    try {
+      final passengerStops = _extractPassengerStops(_selectedStops);
+      for (final stop in passengerStops) {
+        if (_notifiedStopPassengerIds.contains(stop.passengerId)) {
+          continue;
+        }
+
+        final distMeters = distance(currentPos, stop.position);
+        if (distMeters <= _arrivalRadiusMeters) {
+          // 🔔 Haptic feedback tetikle
+          await HapticFeedback.mediumImpact();
+
+          await _routeSessionService.notifyPassengerStopArrived(
+            routeId: _selectedRouteId!,
+            passengerUserId: stop.passengerId,
+            stopName: stop.stopName,
+          );
+          _notifiedStopPassengerIds.add(stop.passengerId);
+
+          debugPrint('[DriverPage] ✅ Durak bildirim gönderildi: ${stop.stopName}');
+        }
+      }
+    } catch (e) {
+      debugPrint('[DriverPage] Stop arrival notification error: $e');
+    } finally {
+      _isArrivalCheckRunning = false;
+    }
   }
 
   Future<void> _prepareAnimPath() async {
@@ -243,12 +337,13 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     final passengerIds = _extractPassengerIdsFromStops(_selectedStops);
+    _notifiedStopPassengerIds.clear();
     try {
       await _routeSessionService.startRoute(
         routeId: _selectedRouteId!,
         driverUid: _uid,
         passengerUserIds: passengerIds,
-        routeName: 'Servis',
+        routeName: _selectedRouteName ?? 'Servis',
       );
     } catch (e) {
       debugPrint('[DriverPage] Route session start notification error: $e');
@@ -346,6 +441,10 @@ class _DriverPageState extends State<DriverPage> {
       // Update map live marker without rebuilding rest of the page
       _liveVehiclePos.value = _animatingPos;
 
+      if (_animatingPos != null) {
+        await _checkStopArrivalNotifications(_animatingPos!);
+      }
+
       // Update Firestore live_locations with current position (every 5 ticks = ~2 seconds)
       _firebaseUpdateCounter++;
       if (_animatingPos != null && _firebaseUpdateCounter >= 5) {
@@ -392,10 +491,22 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     if (finished) {
+      // 🔔 Fabrika varışı için güçlü haptic feedback
+      HapticFeedback.heavyImpact();
+
       if (_selectedRouteId != null) {
         unawaited(
           _routeSessionService.completeRoute(routeId: _selectedRouteId!),
         );
+        final passengerIds = _extractPassengerIdsFromStops(_selectedStops);
+        unawaited(
+          _routeSessionService.notifyFactoryArrived(
+            routeId: _selectedRouteId!,
+            passengerUserIds: passengerIds,
+            routeName: _selectedRouteName,
+          ),
+        );
+        debugPrint('[DriverPage] 🏭 Fabrikaya ulaşıldı - tüm yolculara bildirim gönderildi');
       }
       // Automatically complete the route without dialog
       _completeRoute();
@@ -976,6 +1087,7 @@ class _DriverPageState extends State<DriverPage> {
                                           routeId,
                                           stopsList,
                                           pointsList,
+                                          name,
                                         );
                                       }
                                     },
@@ -1029,6 +1141,14 @@ class _DriverPageState extends State<DriverPage> {
                                                   builder: (context, userSnap) {
                                                     String displayName =
                                                         'Yolcu';
+                                                    final assignedStopName =
+                                                        (stop['stationName'] ??
+                                                                stop['stopName'] ??
+                                                                stop['durakName'] ??
+                                                                stop['name'] ??
+                                                                'Belirtilmemiş durak')
+                                                            .toString();
+
                                                     if (userSnap.hasData &&
                                                         userSnap.data!.exists) {
                                                       final uData =
@@ -1040,10 +1160,10 @@ class _DriverPageState extends State<DriverPage> {
                                                       displayName =
                                                           uData['name'] ??
                                                           'Yolcu';
-                                                    } else if (stop['name'] !=
+                                                    } else if (stop['passengerName'] !=
                                                         null) {
                                                       displayName =
-                                                          stop['name'];
+                                                          stop['passengerName'];
                                                     }
 
                                                     return Card(
@@ -1074,31 +1194,86 @@ class _DriverPageState extends State<DriverPage> {
                                                               ),
                                                         ),
                                                         subtitle: Text(
-                                                          'ID: ${passengerId.substring(0, passengerId.length.clamp(0, 8))}...',
+                                                          '📍 $assignedStopName',
                                                           style:
                                                               const TextStyle(
                                                                 fontSize: 11,
-                                                                color:
-                                                                    Colors.grey,
+                                                                color: Colors
+                                                                    .black87,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w500,
                                                               ),
                                                         ),
-                                                        trailing: IconButton(
-                                                          icon: const Icon(
-                                                            Icons.chat_bubble,
-                                                            color: Colors.green,
-                                                            size: 20,
-                                                          ),
-                                                          onPressed: () {
-                                                            _selectPassenger(
-                                                              passengerId,
-                                                              displayName,
-                                                            );
-                                                            setState(() {
-                                                              _showChat = true;
-                                                            });
-                                                          },
-                                                          tooltip:
-                                                              'Mesaj Gönder',
+                                                        trailing: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            PopupMenuButton<String>(
+                                                              icon: const Icon(
+                                                                Icons.notifications_active,
+                                                                color: Colors.orange,
+                                                                size: 20,
+                                                              ),
+                                                              tooltip: 'Hızlı Mesaj Gönder',
+                                                              onSelected: (value) async {
+                                                                try {
+                                                                  await _driverNotificationService.sendNotification(
+                                                                    passengerId,
+                                                                    value,
+                                                                  );
+                                                                  if (mounted) {
+                                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                                      SnackBar(
+                                                                        content: Text('$displayName\'a bildirim gönderildi'),
+                                                                        duration: const Duration(seconds: 2),
+                                                                      ),
+                                                                    );
+                                                                  }
+                                                                } catch (e) {
+                                                                  if (mounted) {
+                                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                                      const SnackBar(
+                                                                        content: Text('Bildirim gönderilemedi'),
+                                                                        backgroundColor: Colors.red,
+                                                                      ),
+                                                                    );
+                                                                  }
+                                                                }
+                                                              },
+                                                              itemBuilder: (context) => [
+                                                                const PopupMenuItem<String>(
+                                                                  value: '🚗 Yaklaşıyorum',
+                                                                  child: Text('🚗 Yaklaşıyorum'),
+                                                                ),
+                                                                const PopupMenuItem<String>(
+                                                                  value: '📍 Durağa Geldim',
+                                                                  child: Text('📍 Durağa Geldim'),
+                                                                ),
+                                                                const PopupMenuItem<String>(
+                                                                  value: '⏰ Bekliyorum',
+                                                                  child: Text('⏰ Bekliyorum'),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            IconButton(
+                                                              icon: const Icon(
+                                                                Icons.chat_bubble,
+                                                                color: Colors.green,
+                                                                size: 20,
+                                                              ),
+                                                              onPressed: () {
+                                                                _selectPassenger(
+                                                                  passengerId,
+                                                                  displayName,
+                                                                );
+                                                                setState(() {
+                                                                  _showChat = true;
+                                                                });
+                                                              },
+                                                              tooltip:
+                                                                  'Mesaj Gönder',
+                                                            ),
+                                                          ],
                                                         ),
                                                       ),
                                                     );
@@ -1140,4 +1315,16 @@ class _DriverPageState extends State<DriverPage> {
         .where('driver_id', isEqualTo: uid)
         .snapshots();
   }
+}
+
+class _PassengerStopInfo {
+  const _PassengerStopInfo({
+    required this.passengerId,
+    required this.stopName,
+    required this.position,
+  });
+
+  final String passengerId;
+  final String stopName;
+  final LatLng position;
 }

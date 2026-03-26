@@ -108,7 +108,6 @@ class PersonalizedEtaService {
     );
     if (!_reachedMyStop && distToMyStop <= arrivalRadiusKm) {
       _reachedMyStop = true;
-      await _notifyArrivalOnce(routeId: routeId, userId: userId);
     }
 
     final target = _reachedMyStop ? factory.position : myStop.position;
@@ -141,38 +140,6 @@ class PersonalizedEtaService {
             '$prefix: ${minutes.toStringAsFixed(0)} dk · ${remainingDistance.toStringAsFixed(2)} km',
       ),
     );
-  }
-
-  Future<void> _notifyArrivalOnce({
-    required String routeId,
-    required String userId,
-  }) async {
-    final arrivalDoc = _firestore
-        .collection('route_arrival_events')
-        .doc('${routeId}_$userId');
-
-    await _firestore.runTransaction((trx) async {
-      final snap = await trx.get(arrivalDoc);
-      if (snap.exists) return;
-
-      trx.set(arrivalDoc, {
-        'routeId': routeId,
-        'userId': userId,
-        'type': 'my_stop_arrived',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
-      final notifRef = _firestore.collection('notifications').doc();
-      trx.set(notifRef, {
-        'userId': userId,
-        'routeId': routeId,
-        'type': 'my_stop_arrived',
-        'title': 'Servis Bilgisi',
-        'message': 'Servis durağınıza ulaştı',
-        'read': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    });
   }
 
   void stop() {
