@@ -10,6 +10,7 @@ import 'login_page.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../services/route_session_service.dart';
+import '../services/driver_notification_service.dart';
 
 class DriverPage extends StatefulWidget {
   const DriverPage({super.key});
@@ -50,6 +51,7 @@ class _DriverPageState extends State<DriverPage> {
   String? _currentDriverName;
   bool _showChat = false;
   final RouteSessionService _routeSessionService = RouteSessionService();
+  final DriverNotificationService _driverNotificationService = DriverNotificationService();
   final Set<String> _notifiedStopPassengerIds = <String>{};
   bool _isArrivalCheckRunning = false;
   static const double _arrivalRadiusMeters = 100;
@@ -1203,23 +1205,75 @@ class _DriverPageState extends State<DriverPage> {
                                                                         .w500,
                                                               ),
                                                         ),
-                                                        trailing: IconButton(
-                                                          icon: const Icon(
-                                                            Icons.chat_bubble,
-                                                            color: Colors.green,
-                                                            size: 20,
-                                                          ),
-                                                          onPressed: () {
-                                                            _selectPassenger(
-                                                              passengerId,
-                                                              displayName,
-                                                            );
-                                                            setState(() {
-                                                              _showChat = true;
-                                                            });
-                                                          },
-                                                          tooltip:
-                                                              'Mesaj Gönder',
+                                                        trailing: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            PopupMenuButton<String>(
+                                                              icon: const Icon(
+                                                                Icons.notifications_active,
+                                                                color: Colors.orange,
+                                                                size: 20,
+                                                              ),
+                                                              tooltip: 'Hızlı Mesaj Gönder',
+                                                              onSelected: (value) async {
+                                                                try {
+                                                                  await _driverNotificationService.sendNotification(
+                                                                    passengerId,
+                                                                    value,
+                                                                  );
+                                                                  if (mounted) {
+                                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                                      SnackBar(
+                                                                        content: Text('$displayName\'a bildirim gönderildi'),
+                                                                        duration: const Duration(seconds: 2),
+                                                                      ),
+                                                                    );
+                                                                  }
+                                                                } catch (e) {
+                                                                  if (mounted) {
+                                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                                      const SnackBar(
+                                                                        content: Text('Bildirim gönderilemedi'),
+                                                                        backgroundColor: Colors.red,
+                                                                      ),
+                                                                    );
+                                                                  }
+                                                                }
+                                                              },
+                                                              itemBuilder: (context) => [
+                                                                const PopupMenuItem<String>(
+                                                                  value: '🚗 Yaklaşıyorum',
+                                                                  child: Text('🚗 Yaklaşıyorum'),
+                                                                ),
+                                                                const PopupMenuItem<String>(
+                                                                  value: '📍 Durağa Geldim',
+                                                                  child: Text('📍 Durağa Geldim'),
+                                                                ),
+                                                                const PopupMenuItem<String>(
+                                                                  value: '⏰ Bekliyorum',
+                                                                  child: Text('⏰ Bekliyorum'),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            IconButton(
+                                                              icon: const Icon(
+                                                                Icons.chat_bubble,
+                                                                color: Colors.green,
+                                                                size: 20,
+                                                              ),
+                                                              onPressed: () {
+                                                                _selectPassenger(
+                                                                  passengerId,
+                                                                  displayName,
+                                                                );
+                                                                setState(() {
+                                                                  _showChat = true;
+                                                                });
+                                                              },
+                                                              tooltip:
+                                                                  'Mesaj Gönder',
+                                                            ),
+                                                          ],
                                                         ),
                                                       ),
                                                     );

@@ -15,6 +15,8 @@ import '../models/app_notification.dart';
 import '../models/personalized_eta_state.dart';
 import '../services/in_app_notification_service.dart';
 import '../services/personalized_eta_service.dart';
+import '../services/driver_notification_service.dart';
+import '../models/driver_notification.dart';
 import '../widgets/user/route_list_item.dart';
 import '../widgets/user/driver_info_card.dart';
 import '../widgets/user/stop_eta_list.dart';
@@ -64,6 +66,8 @@ class _UserPageState extends State<UserPage> {
   late final PersonalizedEtaService _personalizedEtaService;
   final InAppNotificationService _notificationService =
       InAppNotificationService();
+  final DriverNotificationService _driverNotificationService =
+      DriverNotificationService();
   StreamSubscription<PersonalizedEtaState>? _personalizedEtaSubscription;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
   _notificationSubscription;
@@ -906,7 +910,26 @@ class _UserPageState extends State<UserPage> {
     );
   }
 
+  Future<void> _markAllDriverNotificationsRead(
+    List<DriverNotification> notifications,
+  ) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    final unreadIds = notifications
+        .where((n) => !n.isRead)
+        .map((n) => n.id)
+        .toList(growable: false);
+
+    if (unreadIds.isEmpty) return;
+
+    await _driverNotificationService.markNotificationsAsRead(uid, unreadIds);
+  }
+
   void _openNotificationsCenter() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -929,18 +952,40 @@ class _UserPageState extends State<UserPage> {
                           ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: _markAllNotificationsRead,
-                        child: const Text('Tümünü Okundu Yap'),
+                      StreamBuilder<List<DriverNotification>>(
+                        stream: _driverNotificationService.getUserNotifications(
+                          uid,
+                        ),
+                        builder: (context, snapshot) {
+                          final notifications = snapshot.data ?? [];
+                          return TextButton(
+                            onPressed: () {
+                              _markAllDriverNotificationsRead(notifications);
+                            },
+                            child: const Text('Tümünü Okundu Yap'),
+                          );
+                        },
                       ),
                     ],
                   ),
                 ),
                 const Divider(height: 1),
                 Expanded(
-                  child: ValueListenableBuilder<List<AppNotification>>(
-                    valueListenable: _notificationListNotifier,
-                    builder: (context, notifications, _) {
+                  child: StreamBuilder<List<DriverNotification>>(
+                    stream: _driverNotificationService.getUserNotifications(
+                      uid,
+                    ),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+
+                      if (snapshot.hasError) {
+                        return Center(child: Text('Hata: ${snapshot.error}'));
+                      }
+
+                      final notifications = snapshot.data ?? [];
+
                       if (notifications.isEmpty) {
                         return const Center(
                           child: Text('Henüz bildiriminiz yok.'),
@@ -952,37 +997,30 @@ class _UserPageState extends State<UserPage> {
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final n = notifications[index];
-                          final isStopArrival = n.type == 'my_stop_arrived';
-                          final isFactoryArrival = n.type == 'factory_arrived';
 
                           return ListTile(
                             onTap: () {
-                              if (!n.read) {
-                                _notificationService.markRead(n.id);
+                              if (!n.isRead) {
+                                _driverNotificationService
+                                    .markSingleNotificationAsRead(n.id);
                               }
                             },
                             leading: CircleAvatar(
-                              backgroundColor: n.read
+                              backgroundColor: n.isRead
                                   ? Colors.grey.shade300
-                                  : isFactoryArrival
-                                  ? Colors.orange.shade600
-                                  : Colors.blue,
+                                  : Colors.orange.shade600,
                               child: Icon(
-                                isFactoryArrival
-                                    ? Icons.factory
-                                    : isStopArrival
-                                    ? Icons.location_on
-                                    : Icons.notifications,
-                                color: n.read
+                                Icons.drive_eta,
+                                color: n.isRead
                                     ? Colors.grey.shade700
                                     : Colors.white,
                                 size: 18,
                               ),
                             ),
                             title: Text(
-                              n.title,
+                              'Şoför Bildirimi',
                               style: TextStyle(
-                                fontWeight: n.read
+                                fontWeight: n.isRead
                                     ? FontWeight.w500
                                     : FontWeight.bold,
                                 fontSize: 13,
@@ -999,22 +1037,10 @@ class _UserPageState extends State<UserPage> {
                                     color: Colors.grey.shade700,
                                   ),
                                 ),
-                                if (n.stopName != null && isStopArrival)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4.0),
-                                    child: Text(
-                                      '📍 Durak: ${n.stopName}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.blue,
-                                      ),
-                                    ),
-                                  ),
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4.0),
                                   child: Text(
-                                    _formatNotificationTime(n.createdAt),
+                                    _formatNotificationTime(n.timestamp),
                                     style: TextStyle(
                                       fontSize: 10,
                                       color: Colors.grey.shade500,
@@ -1024,16 +1050,14 @@ class _UserPageState extends State<UserPage> {
                               ],
                             ),
                             isThreeLine: true,
-                            trailing: n.read
+                            trailing: n.isRead
                                 ? null
                                 : Container(
                                     width: 10,
                                     height: 10,
                                     decoration: BoxDecoration(
-                                      color: isFactoryArrival
-                                          ? Colors.orange
-                                          : Colors.red,
                                       shape: BoxShape.circle,
+                                      color: Colors.orange.shade600,
                                     ),
                                   ),
                           );
