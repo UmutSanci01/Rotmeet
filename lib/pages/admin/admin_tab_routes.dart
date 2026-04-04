@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'admin_map_controller.dart';
+import '../../utils/meeting_point_routing.dart';
 
 class AdminTabRoutes extends StatefulWidget {
   final AdminMapController mapController;
@@ -46,6 +47,12 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   Map<String, LatLng> _stationLocations = {};
 
   bool _loading = true;
+  bool _calculating = false;
+
+  // Routing results
+  List<MeetingPoint> _meetingPoints = [];
+  List<List<LatLng>> _walkingLines = [];
+  List<LatLng> _optimizedTripRoute = [];
 
   @override
   void initState() {
@@ -91,6 +98,69 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
 
     if (points.isNotEmpty) {
       widget.mapController.fitBounds?.call(points);
+    }
+  }
+
+  Future<void> _calculateRouting() async {
+    if (_selectedUserIds.isEmpty || _selectedStationId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Yolcular ve istasyon seçilmeli")),
+      );
+      return;
+    }
+
+    setState(() => _calculating = true);
+
+    try {
+      // Convert selected users to Passenger list
+      final passengers = <Passenger>[];
+      for (final uid in _selectedUserIds) {
+        if (_userLocations.containsKey(uid)) {
+          final loc = _userLocations[uid]!;
+          passengers.add(Passenger(
+            id: uid,
+            lat: loc.latitude,
+            lng: loc.longitude,
+          ));
+        }
+      }
+
+      // Convert selected station to Station
+      final stationLoc = _stationLocations[_selectedStationId];
+      if (stationLoc == null) {
+        throw Exception("İstasyon konumu bulunamadı");
+      }
+      final station = Station(
+        id: _selectedStationId!,
+        lat: stationLoc.latitude,
+        lng: stationLoc.longitude,
+      );
+
+      // Call generateFullRoutingData
+      final result = await generateFullRoutingData(passengers, station);
+
+      // Save results to state
+      setState(() {
+        _meetingPoints = result['meetingPoints'] as List<MeetingPoint>;
+        _walkingLines = result['walkingLines'] as List<List<LatLng>>;
+        _optimizedTripRoute = result['optimizedTripRoute'] as List<LatLng>;
+        _calculating = false;
+      });
+
+      // Update map controller
+      widget.mapController.setMarkers?.call(_meetingPoints.map((m) => m.position).toList());
+      widget.mapController.setPolyline?.call(_optimizedTripRoute);
+      // TODO: Add walking lines to map controller (may need shared_map.dart update)
+
+      if (_meetingPoints.isNotEmpty) {
+        widget.mapController.fitBounds?.call(_meetingPoints.map((m) => m.position).toList());
+      }
+
+    } catch (e) {
+      setState(() => _calculating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Hesaplama hatası: $e")),
+      );
     }
   }
 
@@ -601,11 +671,15 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: points.length > 1 ? () {
-                    widget.mapController.calculateRoute?.call();
-                  } : null,
-                  icon: const Icon(Icons.route),
-                  label: const Text("Hesapla"),
+                  onPressed: (points.length > 1 && !_calculating) ? _calculateRouting : null,
+                  icon: _calculating ? const SizedBox.shrink() : const Icon(Icons.route),
+                  label: _calculating 
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text("Hesapla"),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.orange, 
                     foregroundColor: Colors.white
