@@ -85,7 +85,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
      // 3. Clear tap handler (Routes tab doesn't use map tap currently)
      widget.mapController.setOnTap?.call((_) {});
      widget.mapController.setSelectedMarker?.call(null);
-     widget.mapController.setAutoCalculateRoute?.call(true); // Routes needs calculation
+     widget.mapController.setAutoCalculateRoute?.call(_editingRouteId == null); // Routes needs calculation
      widget.mapController.setPointLabels?.call([]); // Pass empty list to allow dynamic labels or no labels
      widget.mapController.setOnMarkerTap?.call((i,p){});
 

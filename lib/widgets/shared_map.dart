@@ -71,10 +71,18 @@ class SharedMapState extends State<SharedMap> {
   List<LatLng> _points = [];
   List<Polyline> _routePolylines = []; // Multi-colored polylines for legs
 
-  final List<Color> legColors = [Colors.blue, Colors.red, Colors.green, Colors.orange, Colors.purple, Colors.teal, Colors.pink];
+  List<Color> legColors = [Colors.blue, Colors.red, Colors.green, Colors.orange, Colors.purple, Colors.teal, Colors.pink];
 
-  List<LatLng> get routePoints => _points; // Fallback for compatibility
-
+  List<LatLng> get routePoints {
+    if (_routePolylines.isNotEmpty) {
+      final allPoints = <LatLng>[];
+      for (final poly in _routePolylines) {
+        allPoints.addAll(poly.points);
+      }
+      return allPoints;
+    }
+    return _points;
+  }
 
   @override
   void initState() {
@@ -163,14 +171,14 @@ class SharedMapState extends State<SharedMap> {
     );
   }
 
-  Future<void> calculateRoute() async {
+  Future<void> calculateRoute({bool isManual = false}) async {
     // Disable route calculation if explicitly non-editable and initial points provided,
     // or if the user requested to strictly use points array.
     // For now, if we have initialPolylinePoints, we assume the route is already set and shouldn't be recalculated.
-    // Disable route calculation only if autoCalculateRoute is false.
+    // Disable route calculation only if autoCalculateRoute is false and not triggered manually.
     // We ignore initialPolylinePoints here because if calculateRoute is called explicitly (or via auto-calc),
     // it implies we want to overwrite the initial/static route.
-    if (!widget.autoCalculateRoute) return;
+    if (!widget.autoCalculateRoute && !isManual) return;
     
     if (_points.length < 2) return;
     try {
@@ -555,7 +563,7 @@ class SharedMapState extends State<SharedMap> {
                   label: const Text('Temizle'),
                 ),
                 ElevatedButton.icon(
-                  onPressed: _points.length > 1 ? calculateRoute : null,
+                  onPressed: _points.length > 1 ? () => calculateRoute(isManual: true) : null,
                   icon: const Icon(Icons.route),
                   label: const Text('Rota'),
                 ),
