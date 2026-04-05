@@ -46,6 +46,8 @@ class _DriverPageState extends State<DriverPage> {
   String? _selectedPassengerName;
   String? _currentDriverName;
   bool _showChat = false;
+  String? _currentRouteOwnerId;
+  List<String> _currentRouteUserIds = [];
 
   @override
   void dispose() {
@@ -142,8 +144,29 @@ class _DriverPageState extends State<DriverPage> {
       _stopRouteAnimation();
     });
 
+    // Load route owner ID for live_locations permission
+    _loadRouteDetails(routeId);
+
     // Show passengers dialog removed as per request
     // if (stops != null && stops.isNotEmpty) { ... }
+  }
+
+  Future<void> _loadRouteDetails(String routeId) async {
+    try {
+      final routeDoc = await FirebaseFirestore.instance
+          .collection('routes')
+          .doc(routeId)
+          .get();
+      if (routeDoc.exists) {
+        final data = routeDoc.data() as Map<String, dynamic>?;
+        setState(() {
+          _currentRouteOwnerId = data?['owner_id'];
+          _currentRouteUserIds = List<String>.from(data?['user_ids'] ?? []);
+        });
+      }
+    } catch (e) {
+      debugPrint('[DriverPage] Failed to load route details: $e');
+    }
   }
 
   void _selectPassenger(String passengerId, String passengerName) {
@@ -253,13 +276,14 @@ class _DriverPageState extends State<DriverPage> {
           .collection('live_locations')
           .doc(_uid)
           .set({
-            'driverUid': _uid,
+            'driver_id': _uid,
             'routeId': _selectedRouteId,
             'position': GeoPoint(
               _animPath.first.latitude,
               _animPath.first.longitude,
             ),
-            'owner_id': _uid,
+            'owner_id': _currentRouteOwnerId ?? _uid, // Use route owner, fallback to driver
+            'user_ids': _currentRouteUserIds, // Add user IDs for permission
             'timestamp': FieldValue.serverTimestamp(),
           });
     } catch (e) {
@@ -324,12 +348,14 @@ class _DriverPageState extends State<DriverPage> {
               .collection('live_locations')
               .doc(_uid)
               .update({
+                'driver_id': _uid, // Ensure driver_id is always present
                 'routeId': _selectedRouteId,
                 'position': GeoPoint(
                   _animatingPos!.latitude,
                   _animatingPos!.longitude,
                 ),
-                'owner_id': _uid,
+                'owner_id': _currentRouteOwnerId ?? _uid, // Use route owner, fallback to driver
+                'user_ids': _currentRouteUserIds, // Add user IDs for permission
                 'timestamp': FieldValue.serverTimestamp(),
               });
         } catch (e) {
@@ -399,7 +425,7 @@ class _DriverPageState extends State<DriverPage> {
        // 1. Add to routes_finished
        await FirebaseFirestore.instance.collection('routes_finished').add({
          'routeId': _selectedRouteId,
-         'driverId': _uid,
+         'driver_id': _uid,
          'owner_id': _uid,
          'completedAt': FieldValue.serverTimestamp(),
        });
@@ -505,7 +531,7 @@ class _DriverPageState extends State<DriverPage> {
                 child: StreamBuilder<QuerySnapshot>(
                   stream: FirebaseFirestore.instance
                       .collection('live_locations')
-                      .where('driverUid', isEqualTo: _uid)
+                      .where('driver_id', isEqualTo: _uid)
                       .snapshots(),
                   builder: (context, liveSnap) {
                     LatLng? livePos;
