@@ -61,14 +61,45 @@ class _DriverPageState extends State<DriverPage> {
     super.initState();
     final user = FirebaseAuth.instance.currentUser;
     _uid = user?.uid ?? '';
+    
     _userDocFuture = FirebaseFirestore.instance
         .collection('users')
         .doc(_uid)
-        .get();
+        .get()
+        .then((doc) {
+          if (doc.exists) {
+            debugPrint('[DriverPage] ✅ Kullanıcı dokümanı yüklendi: $_uid');
+          } else {
+            debugPrint('[DriverPage] ❌ Kullanıcı dokümanı bulunamadı: $_uid');
+          }
+          return doc;
+        })
+        .catchError((e) {
+          debugPrint('[DriverPage] 🔴 Kullanıcı dokumentu yükleme hatası: $e');
+          if (e is FirebaseException) {
+            debugPrint('[DriverPage]    Kod: ${e.code}');
+            debugPrint('[DriverPage]    Mesaj: ${e.message}');
+            if (e.code == 'permission-denied') {
+              debugPrint('[DriverPage]    💡 İpucu: users/$_uid yoluna erişim izni yok');
+            }
+          }
+        });
+    
     _routesStream = FirebaseFirestore.instance
         .collection('routes')
         .where('driver_id', isEqualTo: _uid)
-        .snapshots();
+        .snapshots()
+        .handleError((e) {
+          debugPrint('[DriverPage] 🔴 Rotalar Stream Hatası: $e');
+          if (e is FirebaseException) {
+            debugPrint('[DriverPage]    Kod: ${e.code}');
+            debugPrint('[DriverPage]    Mesaj: ${e.message}');
+            if (e.code == 'permission-denied') {
+              debugPrint('[DriverPage]    💡 İpucu: routes koleksiyonuna erişim izni yok');
+            }
+          }
+        });
+    
     _loadCurrentDriverName();
   }
 
@@ -106,10 +137,6 @@ class _DriverPageState extends State<DriverPage> {
     List<dynamic>? stops,
     List<dynamic>? points,
   ) {
-    debugPrint('[DriverPage] 📍 Rota seçimi:');
-    debugPrint('  Route ID: $routeId');
-    debugPrint('  🛑 Stops: ${stops?.length ?? 0} adet');
-    debugPrint('  🛣️ Points (kayıtlı rota): ${points?.length ?? 0} adet');
     
     if (stops != null && stops.isNotEmpty) {
       debugPrint('[DriverPage] First stop: ${stops.first}');
@@ -153,23 +180,40 @@ class _DriverPageState extends State<DriverPage> {
 
   Future<void> _loadRouteDetails(String routeId) async {
     try {
+      
       final routeDoc = await FirebaseFirestore.instance
           .collection('routes')
           .doc(routeId)
           .get();
+      
       if (routeDoc.exists) {
+        
         final data = routeDoc.data() as Map<String, dynamic>?;
+        
         setState(() {
           _currentRouteOwnerId = data?['owner_id'];
           _currentRouteUserIds = List<String>.from(data?['user_ids'] ?? []);
         });
+      } else {
+        debugPrint('[DriverPage] ❌ Rota bulunamadı (dokument yok): $routeId');
+      }
+    } on FirebaseException catch (e) {
+      debugPrint('[DriverPage] 🔴 Firebase Permission Hatası: ${e.code}');
+      debugPrint('[DriverPage]    Mesaj: ${e.message}');
+      debugPrint('[DriverPage]    Detay: ${e.plugin}');
+      if (e.code == 'permission-denied') {
+        debugPrint('[DriverPage] ⚠️ İzin Reddedildi! Firestore kurallarını kontrol edin.');
+        debugPrint('[DriverPage]    Dokument: routes/$routeId');
+        debugPrint('[DriverPage]    Kullanıcı UID: $_uid');
       }
     } catch (e) {
-      debugPrint('[DriverPage] Failed to load route details: $e');
+      debugPrint('[DriverPage] ❌ Rota detayları yüklenirken hata: $e');
+      debugPrint('[DriverPage]    Hata türü: ${e.runtimeType}');
     }
   }
 
   void _selectPassenger(String passengerId, String passengerName) {
+    
     setState(() {
       _selectedPassengerId = passengerId;
       _selectedPassengerName = passengerName;
@@ -261,17 +305,13 @@ class _DriverPageState extends State<DriverPage> {
       _pauseTicks = 0;
     });
     
-    // Debug: animasyon path'i
-    debugPrint('[DriverPage] 🎬 Animasyon başladı:');
-    debugPrint('   Path length: ${_animPath.length} nokta');
-    debugPrint('   İlk nokta: ${_animPath.first}');
-    debugPrint('   Son nokta: ${_animPath.last}');
     
     // push initial position to map immediately
     _liveVehiclePos.value = _animPath.first;
 
     // Create/update live_locations document in Firestore
     try {
+      
       await FirebaseFirestore.instance
           .collection('live_locations')
           .doc(_uid)
@@ -285,9 +325,23 @@ class _DriverPageState extends State<DriverPage> {
             'owner_id': _currentRouteOwnerId ?? _uid, // Use route owner, fallback to driver
             'user_ids': _currentRouteUserIds, // Add user IDs for permission
             'timestamp': FieldValue.serverTimestamp(),
+          }).then((_) {
+            debugPrint('[DriverPage] ✅ live_locations başarıyla oluşturuldu');
+          }).catchError((e) {
+            debugPrint('[DriverPage] 🔴 live_locations oluşturma hatası: $e');
+            if (e is FirebaseException) {
+              debugPrint('[DriverPage]    Kod: ${e.code}');
+              debugPrint('[DriverPage]    Mesaj: ${e.message}');
+              if (e.code == 'permission-denied') {
+                debugPrint('[DriverPage]    💡 İpucu: live_locations/$_uid yazma izni yok');
+                debugPrint('[DriverPage]    Firestore güvenlik kurallarını kontrol edin');
+                debugPrint('[DriverPage]    Örnek kural:');
+                debugPrint('[DriverPage]    allow write: if request.auth.uid == resource.id;');
+              }
+            }
           });
     } catch (e) {
-      debugPrint('[DriverPage] Failed to create live_locations: $e');
+      debugPrint('[DriverPage] ❌ live_locations oluşturma exception: $e');
     }
 
     final distance = const Distance();
@@ -344,6 +398,7 @@ class _DriverPageState extends State<DriverPage> {
       if (_animatingPos != null && _firebaseUpdateCounter >= 5) {
         _firebaseUpdateCounter = 0;
         try {
+          
           FirebaseFirestore.instance
               .collection('live_locations')
               .doc(_uid)
@@ -357,9 +412,21 @@ class _DriverPageState extends State<DriverPage> {
                 'owner_id': _currentRouteOwnerId ?? _uid, // Use route owner, fallback to driver
                 'user_ids': _currentRouteUserIds, // Add user IDs for permission
                 'timestamp': FieldValue.serverTimestamp(),
+              }).then((_) {
+                debugPrint('[DriverPage] ✅ live_locations başarıyla güncellendi');
+              }).catchError((e) {
+                debugPrint('[DriverPage] 🔴 live_locations güncelleme hatası: $e');
+                if (e is FirebaseException) {
+                  debugPrint('[DriverPage]    Kod: ${e.code}');
+                  debugPrint('[DriverPage]    Mesaj: ${e.message}');
+                  if (e.code == 'permission-denied') {
+                    debugPrint('[DriverPage]    💡 İpucu: live_locations/$_uid yazma izni yok');
+                    debugPrint('[DriverPage]    Firestore kurallarını kontrol edin');
+                  }
+                }
               });
         } catch (e) {
-          debugPrint('[DriverPage] Failed to update live_locations: $e');
+          debugPrint('[DriverPage] ❌ live_locations güncelleme exception: $e');
         }
       }
     });
@@ -378,12 +445,25 @@ class _DriverPageState extends State<DriverPage> {
 
     // Remove live_locations document when animation stops
     try {
+      debugPrint('[DriverPage] 🗑️ live_locations dokumentu siliniyor...');
       FirebaseFirestore.instance
           .collection('live_locations')
           .doc(_uid)
-          .delete();
+          .delete()
+          .then((_) {
+            debugPrint('[DriverPage] ✅ live_locations başarıyla silindi');
+          })
+          .catchError((e) {
+            debugPrint('[DriverPage] 🔴 live_locations silme hatası: $e');
+            if (e is FirebaseException) {
+              debugPrint('[DriverPage]    Kod: ${e.code}');
+              if (e.code == 'permission-denied') {
+                debugPrint('[DriverPage]    💡 İpucu: live_locations/$_uid silme izni yok');
+              }
+            }
+          });
     } catch (e) {
-      debugPrint('[DriverPage] Failed to delete live_locations: $e');
+      debugPrint('[DriverPage] ❌ live_locations silme exception: $e');
     }
 
     if (finished) {
@@ -422,19 +502,43 @@ class _DriverPageState extends State<DriverPage> {
      if (_selectedRouteId == null) return;
      
      try {
+       debugPrint('[DriverPage] 🏁 Rota tamamlanıyor: $_selectedRouteId');
+       
        // 1. Add to routes_finished
        await FirebaseFirestore.instance.collection('routes_finished').add({
          'routeId': _selectedRouteId,
          'driver_id': _uid,
          'owner_id': _uid,
          'completedAt': FieldValue.serverTimestamp(),
+       }).then((_) {
+         debugPrint('[DriverPage] ✅ routes_finished başarıyla eklendi');
+       }).catchError((e) {
+         debugPrint('[DriverPage] 🔴 routes_finished ekleme hatası: $e');
+         if (e is FirebaseException && e.code == 'permission-denied') {
+           debugPrint('[DriverPage]    💡 İpucu: routes_finished yazma izni yok');
+         }
        });
 
        // 2. Check original route for is_collection
-       final routeDoc = await FirebaseFirestore.instance.collection('routes').doc(_selectedRouteId).get();
+       final routeDoc = await FirebaseFirestore.instance.collection('routes').doc(_selectedRouteId).get()
+           .then((doc) {
+             if (doc.exists) {
+               debugPrint('[DriverPage] ✅ Rota belgesi okundu: $_selectedRouteId');
+             } else {
+               debugPrint('[DriverPage] ❌ Rota belgesi bulunamadı: $_selectedRouteId');
+             }
+             return doc;
+           })
+           .catchError((e) {
+             debugPrint('[DriverPage] 🔴 Rota belgesi okuma hatası: $e');
+             if (e is FirebaseException && e.code == 'permission-denied') {
+               debugPrint('[DriverPage]    💡 İpucu: routes/$_selectedRouteId okuma izni yok');
+             }
+           });
+       
        if (routeDoc.exists) {
           final data = routeDoc.data();
-          final isCollection = data?['is_collection'] == true; // Fixed field name
+          final isCollection = data?['is_collection'] == true;
           
           if (isCollection) {
              // ✅ Dağıtım rotası sadece stops'ları ters çevir
@@ -450,7 +554,6 @@ class _DriverPageState extends State<DriverPage> {
                calculatedPoints = (points as List)
                    .whereType<Map<String, dynamic>>()
                    .toList();
-               debugPrint('[DriverPage] ✅ Orijinal points kullanıldı: ${calculatedPoints.length} nokta');
              } else {
                debugPrint('[DriverPage] ⚠️ Orijinal points bulunamadı. Admin tarafından manuel optimize tavsiye edilir.');
              }
@@ -459,18 +562,27 @@ class _DriverPageState extends State<DriverPage> {
                'name': '${data?['name']} (Dağıtım)',
                'owner_id': _uid,
                'driver_id': _uid,
-               'stops': reversedStops, // Use OSRM-optimized stop order
+               'stops': reversedStops,
                'passenger_ids': reversedStops
                    .map((stop) => stop['id']?.toString())
                    .whereType<String>()
                    .toList(),
-               'points': calculatedPoints, // Save the calculated optimal path
-               'is_collection': false, // Avoid loop
+               'points': calculatedPoints,
+               'is_collection': false,
                'createdAt': FieldValue.serverTimestamp(),
                'routeIds': data?['routeIds'],
              };
              
-             await FirebaseFirestore.instance.collection('routes').add(newRouteData);
+             await FirebaseFirestore.instance.collection('routes').add(newRouteData)
+                 .then((_) {
+                   debugPrint('[DriverPage] ✅ Dağıtım rotası başarıyla oluşturuldu');
+                 })
+                 .catchError((e) {
+                   debugPrint('[DriverPage] 🔴 Dağıtım rotası oluşturma hatası: $e');
+                   if (e is FirebaseException && e.code == 'permission-denied') {
+                     debugPrint('[DriverPage]    💡 İpucu: routes yazma izni yok');
+                   }
+                 });
              
              if (mounted) {
                ScaffoldMessenger.of(context).showSnackBar(
@@ -488,6 +600,14 @@ class _DriverPageState extends State<DriverPage> {
           );
        }
 
+     } on FirebaseException catch (e) {
+       debugPrint('[DriverPage] 🔴 Firebase Permission Hatası: ${e.code}');
+       debugPrint('[DriverPage]    Mesaj: ${e.message}');
+       if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+             SnackBar(content: Text('Permission Hatası: ${e.code}')),
+          );
+       }
      } catch (e) {
        debugPrint('Route completion error: $e');
        if (mounted) {
@@ -529,11 +649,28 @@ class _DriverPageState extends State<DriverPage> {
               SizedBox(
                 height: 360, // ✅ Sabit yükseklik (harita scroll ile kaybolacak)
                 child: StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('live_locations')
-                      .where('driver_id', isEqualTo: _uid)
-                      .snapshots(),
+                  // ✅ Animasyon sırasında stream'i devre dışı bırak (maliyeti azalt)
+                  stream: _isAnimating
+                      ? Stream<QuerySnapshot>.empty()
+                      : FirebaseFirestore.instance
+                          .collection('live_locations')
+                          .where('driver_id', isEqualTo: _uid)
+                          .snapshots()
+                          .handleError((e) {
+                            debugPrint('[DriverPage] 🔴 live_locations Stream Hatası: $e');
+                            if (e is FirebaseException) {
+                              debugPrint('[DriverPage]    Kod: ${e.code}');
+                              debugPrint('[DriverPage]    Mesaj: ${e.message}');
+                              if (e.code == 'permission-denied') {
+                                debugPrint('[DriverPage]    💡 İpucu: live_locations okuma izni yok');
+                              }
+                            }
+                          }),
                   builder: (context, liveSnap) {
+                    if (liveSnap.hasError) {
+                      debugPrint('[DriverPage] 🔴 live_locations snapshot hatası: ${liveSnap.error}');
+                    }
+                    
                     LatLng? livePos;
                     if (liveSnap.hasData && liveSnap.data!.docs.isNotEmpty) {
                       final doc = liveSnap.data!.docs.first;
@@ -608,10 +745,16 @@ class _DriverPageState extends State<DriverPage> {
                       '[DriverPage.SharedMap] initialPoints count: ${initialPoints.length}',
                     );
 
+                    // ✅ Animasyon sırasında lokal konumu tercih et (Firestore'dan oku değil)
                     LatLng? computedCenter;
-                    if (livePos != null) {
+                    if (_isAnimating && _animatingPos != null) {
+                      // Animasyon sırasında lokal animasyonu göster
+                      computedCenter = _animatingPos;
+                    } else if (livePos != null) {
+                      // Hareketsiz: Firestore'dan okunan konumu göster
                       computedCenter = livePos;
                     } else if (initialPoints.isNotEmpty) {
+                      // Fallback: İlk durağı göster
                       computedCenter = initialPoints.first;
                     } else {
                       computedCenter = null;
@@ -678,7 +821,19 @@ class _DriverPageState extends State<DriverPage> {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());
                   }
+                  
+                  if (snapshot.hasError) {
+                    debugPrint('[DriverPage] 🔴 Kullanıcı Future hatası: ${snapshot.error}');
+                    return Center(
+                      child: Text(
+                        'Hata: ${snapshot.error}',
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    );
+                  }
+                  
                   if (!snapshot.hasData || !snapshot.data!.exists) {
+                    debugPrint('[DriverPage] ⚠️ Kullanıcı dokümanı bulunamadı: $_uid');
                     return const Center(
                       child: Text('Kullanıcı verisi bulunamadı.'),
                     );
@@ -807,20 +962,30 @@ class _DriverPageState extends State<DriverPage> {
                         const SizedBox(height: 8),
                         // ✅ shrinkWrap + NeverScrollableScrollPhysics - Ana scroll'a izin ver
                         StreamBuilder<QuerySnapshot>(
-                          stream: _routesStream,
-                          builder: (context, routeSnap) {
-                            if (routeSnap.connectionState ==
-                                ConnectionState.waiting) {
-                              return const Center(
-                                child: CircularProgressIndicator(),
-                              );
+                          stream: _routesStream.handleError((e) {
+                            debugPrint('[DriverPage] 🔴 Rotalar Stream (builder) Hatası: $e');
+                            if (e is FirebaseException) {
+                              debugPrint('[DriverPage]    Kod: ${e.code}');
+                              if (e.code == 'permission-denied') {
+                                debugPrint('[DriverPage]    💡 İpucu: routes koleksiyonuna erişim izni yok');
+                              }
                             }
+                          }),
+                          builder: (context, routeSnap) {
                             if (routeSnap.hasError) {
+                              debugPrint('[DriverPage] 🔴 Rotalar snapshot hatası: ${routeSnap.error}');
                               return Center(
                                 child: Text(
                                   'Hata: ${routeSnap.error}',
                                   style: const TextStyle(color: Colors.white70),
                                 ),
+                              );
+                            }
+                            
+                            if (routeSnap.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: CircularProgressIndicator(),
                               );
                             }
 
@@ -830,10 +995,6 @@ class _DriverPageState extends State<DriverPage> {
                             if (routeIds != null) {
                               routeIdSet.addAll(routeIds.whereType<String>());
                             }
-
-                            debugPrint(
-                              '[DriverPage] User routeIds: $routeIds, set: $routeIdSet',
-                            );
 
                             final filteredDocs = (routeSnap.data?.docs ?? [])
                                 .where((doc) {
@@ -845,9 +1006,7 @@ class _DriverPageState extends State<DriverPage> {
                                   final isInRouteIds = routeIdSet.contains(
                                     doc.id,
                                   );
-                                  debugPrint(
-                                    '[DriverPage] Route ${doc.id}: driverId=$driverId, isDriver=$isDriver, isInRouteIds=$isInRouteIds',
-                                  );
+                                  
                                   return isDriver || isInRouteIds;
                                 })
                                 .toList();
