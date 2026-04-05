@@ -174,8 +174,98 @@ class _DriverPageState extends State<DriverPage> {
     // Load route owner ID for live_locations permission
     _loadRouteDetails(routeId);
 
-    // Show passengers dialog removed as per request
-    // if (stops != null && stops.isNotEmpty) { ... }
+    // Show passengers dialog
+    if (stops != null && stops.isNotEmpty) {
+      // Extract passenger stops (exclude driver)
+      final passengerStops = stops.whereType<Map<String, dynamic>>().where(
+        (stop) => stop['id'] != null && stop['id'] != _uid,
+      ).toList();
+
+      if (passengerStops.isNotEmpty) {
+        // Show dialog with passenger list
+        Future.delayed(const Duration(milliseconds: 300), () {
+          if (mounted) {
+            showDialog(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('Rota Yolcuları'),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${passengerStops.length} yolcu bu rotada.',
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                      const SizedBox(height: 16),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            children: passengerStops.map((stop) {
+                              final passengerId = stop['id'] as String?;
+                              final passengerName = stop['name'] as String? ?? 'Yolcu';
+
+                              return Card(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                child: ListTile(
+                                  dense: true,
+                                  leading: CircleAvatar(
+                                    backgroundColor: Colors.blue,
+                                    radius: 16,
+                                    child: const Icon(
+                                      Icons.person,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    passengerName,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'ID: ${passengerId?.substring(0, passengerId.length.clamp(0, 8)) ?? 'N/A'}...',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                                  trailing: IconButton(
+                                    icon: const Icon(
+                                      Icons.chat_bubble,
+                                      color: Colors.green,
+                                      size: 20,
+                                    ),
+                                    onPressed: () {
+                                      Navigator.pop(context); // Close dialog
+                                      _selectPassenger(passengerId ?? '', passengerName);
+                                    },
+                                    tooltip: 'Mesaj Gönder',
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Kapat'),
+                  ),
+                ],
+              ),
+            );
+          }
+        });
+      }
+    }
   }
 
   Future<void> _loadRouteDetails(String routeId) async {

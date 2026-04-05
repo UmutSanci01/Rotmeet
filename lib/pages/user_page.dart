@@ -724,8 +724,10 @@ class _UserPageState extends State<UserPage> {
   
   void _startActiveRoutesListener() {
     _activeRoutesSubscription?.cancel();
+    final String _uid = FirebaseAuth.instance.currentUser!.uid;
     _activeRoutesSubscription = FirebaseFirestore.instance
         .collection('live_locations')
+        .where('user_ids', arrayContains: _uid) // Sadece kullanıcının bulunduğu route'ları dinle
         .snapshots()
         .listen((snapshot) {
            final newActiveIds = snapshot.docs
