@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../widgets/shared_map.dart';
 import '../widgets/chat_panel.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -8,6 +9,8 @@ import 'package:latlong2/latlong.dart';
 import 'login_page.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import '../services/route_session_service.dart';
+import '../services/driver_notification_service.dart';
 
 class DriverPage extends StatefulWidget {
   const DriverPage({super.key});
@@ -18,6 +21,7 @@ class DriverPage extends StatefulWidget {
 
 class _DriverPageState extends State<DriverPage> {
   String? _selectedRouteId;
+  String? _selectedRouteName;
   List<dynamic> _selectedStops = [];
   List<dynamic> _routePoints = [];
   final GlobalKey<SharedMapState> _mapKey = GlobalKey<SharedMapState>();
@@ -46,6 +50,11 @@ class _DriverPageState extends State<DriverPage> {
   String? _selectedPassengerName;
   String? _currentDriverName;
   bool _showChat = false;
+  final RouteSessionService _routeSessionService = RouteSessionService();
+  final DriverNotificationService _driverNotificationService = DriverNotificationService();
+  final Set<String> _notifiedStopPassengerIds = <String>{};
+  bool _isArrivalCheckRunning = false;
+  static const double _arrivalRadiusMeters = 100;
   String? _currentRouteOwnerId;
   List<String> _currentRouteUserIds = [];
 
@@ -136,29 +145,37 @@ class _DriverPageState extends State<DriverPage> {
     String routeId,
     List<dynamic>? stops,
     List<dynamic>? points,
+    String? routeName,
   ) {
+    debugPrint('[DriverPage] 📍 Rota seçimi:');
+    debugPrint('  Route ID: $routeId');
+    debugPrint('  🛑 Stops: ${stops?.length ?? 0} adet');
+    debugPrint('  🛣️ Points (kayıtlı rota): ${points?.length ?? 0} adet');
     
     if (stops != null && stops.isNotEmpty) {
       debugPrint('[DriverPage] First stop: ${stops.first}');
     }
-    
+
     // ⚠️ Uyarı: Points boş ise
     if (points == null || (points as List).isEmpty) {
-      debugPrint('[DriverPage] ⚠️ Uyarı: Rota parametrelerinde points bulunamadı (Fallback: düz çizgiler)');
+      debugPrint(
+        '[DriverPage] ⚠️ Uyarı: Rota parametrelerinde points bulunamadı (Fallback: düz çizgiler)',
+      );
     }
-    
+
     // Prevent stopping animation if re-selecting the same route
     if (_selectedRouteId == routeId) {
-       // Just update visible info but keep animation state
-       setState(() {
-          _selectedStops = stops ?? [];
-          _routePoints = points ?? [];
-       });
-       return;
+      // Just update visible info but keep animation state
+      setState(() {
+        _selectedStops = stops ?? [];
+        _routePoints = points ?? [];
+      });
+      return;
     }
 
     setState(() {
       _selectedRouteId = routeId;
+      _selectedRouteName = routeName;
       _selectedStops = stops ?? [];
       _routePoints = points ?? [];
       _selectedPassengerId = null;
@@ -339,6 +356,100 @@ class _DriverPageState extends State<DriverPage> {
         .toList();
   }
 
+  List<String> _extractPassengerIdsFromStops(List<dynamic> stops) {
+    return stops
+        .whereType<Map<String, dynamic>>()
+        .map((stop) {
+          final id = stop['id'] ?? stop['userId'] ?? stop['passengerId'] ?? '';
+          return id.toString();
+        })
+        .where((id) => id.isNotEmpty && id != _uid)
+        .toSet()
+        .toList();
+  }
+
+  List<_PassengerStopInfo> _extractPassengerStops(List<dynamic> stops) {
+    return stops
+        .whereType<Map<String, dynamic>>()
+        .map((stop) {
+          final passengerId =
+              (stop['id'] ?? stop['userId'] ?? stop['passengerId'] ?? '')
+                  .toString();
+          if (passengerId.isEmpty || passengerId == _uid) {
+            return null;
+          }
+
+          LatLng? pos;
+          final p = stop['position'];
+          if (p is GeoPoint) {
+            pos = LatLng(p.latitude, p.longitude);
+          } else {
+            final lat = stop['lat'];
+            final lon = stop['lon'];
+            if (lat != null && lon != null) {
+              pos = LatLng((lat as num).toDouble(), (lon as num).toDouble());
+            }
+          }
+
+          if (pos == null) {
+            return null;
+          }
+
+          final stopName =
+              (stop['stationName'] ??
+                      stop['stopName'] ??
+                      stop['durakName'] ??
+                      stop['name'] ??
+                      'Durak')
+                  .toString();
+
+          return _PassengerStopInfo(
+            passengerId: passengerId,
+            stopName: stopName,
+            position: pos,
+          );
+        })
+        .whereType<_PassengerStopInfo>()
+        .toList();
+  }
+
+  Future<void> _checkStopArrivalNotifications(LatLng currentPos) async {
+    if (_selectedRouteId == null || _isArrivalCheckRunning) {
+      return;
+    }
+
+    _isArrivalCheckRunning = true;
+    final distance = const Distance();
+
+    try {
+      final passengerStops = _extractPassengerStops(_selectedStops);
+      for (final stop in passengerStops) {
+        if (_notifiedStopPassengerIds.contains(stop.passengerId)) {
+          continue;
+        }
+
+        final distMeters = distance(currentPos, stop.position);
+        if (distMeters <= _arrivalRadiusMeters) {
+          // 🔔 Haptic feedback tetikle
+          await HapticFeedback.mediumImpact();
+
+          await _routeSessionService.notifyPassengerStopArrived(
+            routeId: _selectedRouteId!,
+            passengerUserId: stop.passengerId,
+            stopName: stop.stopName,
+          );
+          _notifiedStopPassengerIds.add(stop.passengerId);
+
+          debugPrint('[DriverPage] ✅ Durak bildirim gönderildi: ${stop.stopName}');
+        }
+      }
+    } catch (e) {
+      debugPrint('[DriverPage] Stop arrival notification error: $e');
+    } finally {
+      _isArrivalCheckRunning = false;
+    }
+  }
+
   Future<void> _prepareAnimPath() async {
     // ✅ Kayıtlı rotayı tercih et (OSRM hesaplaması YOK)
     if (_routePoints.isNotEmpty) {
@@ -360,17 +471,21 @@ class _DriverPageState extends State<DriverPage> {
           })
           .whereType<LatLng>()
           .toList();
-      
+
       if (polylinePoints.isNotEmpty) {
         _animPath = polylinePoints;
-        debugPrint('[DriverPage] ✅ Kayıtlı rota kullanıldı: ${polylinePoints.length} nokta');
+        debugPrint(
+          '[DriverPage] ✅ Kayıtlı rota kullanıldı: ${polylinePoints.length} nokta',
+        );
         return;
       }
     }
-    
+
     // Fallback: Stops arası düz çizgiler
     _animPath = _stopsToLatLngs(_selectedStops);
-    debugPrint('[DriverPage] ⚠️ Fallback: Stops arası düz çizgiler (${_selectedStops.length} stop)');
+    debugPrint(
+      '[DriverPage] ⚠️ Fallback: Stops arası düz çizgiler (${_selectedStops.length} stop)',
+    );
   }
 
   void _startRouteAnimation() async {
@@ -381,10 +496,25 @@ class _DriverPageState extends State<DriverPage> {
       debugPrint('   selectedRouteId: $_selectedRouteId');
       return;
     }
-    
+
+    final passengerIds = _extractPassengerIdsFromStops(_selectedStops);
+    _notifiedStopPassengerIds.clear();
+    try {
+      await _routeSessionService.startRoute(
+        routeId: _selectedRouteId!,
+        driverUid: _uid,
+        passengerUserIds: passengerIds,
+        routeName: _selectedRouteName ?? 'Servis',
+      );
+    } catch (e) {
+      debugPrint('[DriverPage] Route session start notification error: $e');
+    }
+
     await _prepareAnimPath();
     if (_animPath.length < 2) {
-      debugPrint('[DriverPage] ❌ Animasyon path yetersiz: ${_animPath.length} nokta');
+      debugPrint(
+        '[DriverPage] ❌ Animasyon path yetersiz: ${_animPath.length} nokta',
+      );
       return;
     }
 
@@ -395,6 +525,11 @@ class _DriverPageState extends State<DriverPage> {
       _pauseTicks = 0;
     });
     
+    // Debug: animasyon path'i
+    debugPrint('[DriverPage] 🎬 Animasyon başladı:');
+    debugPrint('   Path length: ${_animPath.length} nokta');
+    debugPrint('   İlk nokta: ${_animPath.first}');
+    debugPrint('   Son nokta: ${_animPath.last}');
     
     // push initial position to map immediately
     _liveVehiclePos.value = _animPath.first;
@@ -483,6 +618,10 @@ class _DriverPageState extends State<DriverPage> {
       // Update map live marker without rebuilding rest of the page
       _liveVehiclePos.value = _animatingPos;
 
+      if (_animatingPos != null) {
+        await _checkStopArrivalNotifications(_animatingPos!);
+      }
+
       // Update Firestore live_locations with current position (every 5 ticks = ~2 seconds)
       _firebaseUpdateCounter++;
       if (_animatingPos != null && _firebaseUpdateCounter >= 5) {
@@ -557,28 +696,45 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     if (finished) {
-       // Automatically complete the route without dialog
-       _completeRoute();
+      // 🔔 Fabrika varışı için güçlü haptic feedback
+      HapticFeedback.heavyImpact();
+
+      if (_selectedRouteId != null) {
+        unawaited(
+          _routeSessionService.completeRoute(routeId: _selectedRouteId!),
+        );
+        final passengerIds = _extractPassengerIdsFromStops(_selectedStops);
+        unawaited(
+          _routeSessionService.notifyFactoryArrived(
+            routeId: _selectedRouteId!,
+            passengerUserIds: passengerIds,
+            routeName: _selectedRouteName,
+          ),
+        );
+        debugPrint('[DriverPage] 🏭 Fabrikaya ulaşıldı - tüm yolculara bildirim gönderildi');
+      }
+      // Automatically complete the route without dialog
+      _completeRoute();
     }
   }
 
   Future<void> _showFinishRouteDialog() async {
     if (!mounted) return;
-    
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Rota Tamamlandı'),
         content: const Text('Rota tamamlandı olarak işaretlensin mi?'),
         actions: [
-           TextButton(
-             onPressed: () => Navigator.pop(context, false),
-             child: const Text('Hayır'),
-           ),
-           TextButton(
-             onPressed: () => Navigator.pop(context, true),
-             child: const Text('Evet, Tamamla'),
-           ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Hayır'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Evet, Tamamla'),
+          ),
         ],
       ),
     );
@@ -589,123 +745,93 @@ class _DriverPageState extends State<DriverPage> {
   }
 
   Future<void> _completeRoute() async {
-     if (_selectedRouteId == null) return;
-     
-     try {
-       debugPrint('[DriverPage] 🏁 Rota tamamlanıyor: $_selectedRouteId');
-       
-       // 1. Add to routes_finished
-       await FirebaseFirestore.instance.collection('routes_finished').add({
-         'routeId': _selectedRouteId,
-         'driver_id': _uid,
-         'owner_id': _uid,
-         'completedAt': FieldValue.serverTimestamp(),
-       }).then((_) {
-         debugPrint('[DriverPage] ✅ routes_finished başarıyla eklendi');
-       }).catchError((e) {
-         debugPrint('[DriverPage] 🔴 routes_finished ekleme hatası: $e');
-         if (e is FirebaseException && e.code == 'permission-denied') {
-           debugPrint('[DriverPage]    💡 İpucu: routes_finished yazma izni yok');
-         }
-       });
+    if (_selectedRouteId == null) return;
 
-       // 2. Check original route for is_collection
-       final routeDoc = await FirebaseFirestore.instance.collection('routes').doc(_selectedRouteId).get()
-           .then((doc) {
-             if (doc.exists) {
-               debugPrint('[DriverPage] ✅ Rota belgesi okundu: $_selectedRouteId');
-             } else {
-               debugPrint('[DriverPage] ❌ Rota belgesi bulunamadı: $_selectedRouteId');
-             }
-             return doc;
-           })
-           .catchError((e) {
-             debugPrint('[DriverPage] 🔴 Rota belgesi okuma hatası: $e');
-             if (e is FirebaseException && e.code == 'permission-denied') {
-               debugPrint('[DriverPage]    💡 İpucu: routes/$_selectedRouteId okuma izni yok');
-             }
-           });
-       
-       if (routeDoc.exists) {
-          final data = routeDoc.data();
-          final isCollection = data?['is_collection'] == true;
-          
-          if (isCollection) {
-             // ✅ Dağıtım rotası sadece stops'ları ters çevir
-             // OSRM hesaplaması YAPILMIYOR - admin optimize etmesi gerekir
-             final stops = List.from(data?['stops'] ?? []);
-             final reversedStops = stops.reversed.toList();
-             
-             // Firestore'da zaten varsa noktaları al, yoksa boş bırak
-             List<Map<String, dynamic>> calculatedPoints = [];
-             final points = data?['points'] as List? ?? [];
-             if (points.isNotEmpty) {
-               // Noktaları olduğu gibi kaydet
-               calculatedPoints = (points as List)
-                   .whereType<Map<String, dynamic>>()
-                   .toList();
-             } else {
-               debugPrint('[DriverPage] ⚠️ Orijinal points bulunamadı. Admin tarafından manuel optimize tavsiye edilir.');
-             }
-             
-             final newRouteData = {
-               'name': '${data?['name']} (Dağıtım)',
-               'owner_id': _uid,
-               'driver_id': _uid,
-               'stops': reversedStops,
-               'passenger_ids': reversedStops
-                   .map((stop) => stop['id']?.toString())
-                   .whereType<String>()
-                   .toList(),
-               'points': calculatedPoints,
-               'is_collection': false,
-               'createdAt': FieldValue.serverTimestamp(),
-               'routeIds': data?['routeIds'],
-             };
-             
-             await FirebaseFirestore.instance.collection('routes').add(newRouteData)
-                 .then((_) {
-                   debugPrint('[DriverPage] ✅ Dağıtım rotası başarıyla oluşturuldu');
-                 })
-                 .catchError((e) {
-                   debugPrint('[DriverPage] 🔴 Dağıtım rotası oluşturma hatası: $e');
-                   if (e is FirebaseException && e.code == 'permission-denied') {
-                     debugPrint('[DriverPage]    💡 İpucu: routes yazma izni yok');
-                   }
-                 });
-             
-             if (mounted) {
-               ScaffoldMessenger.of(context).showSnackBar(
-                 const SnackBar(
-                   content: Text('Dağıtım rotası oluşturuldu. (Admin tarafından optimize tavsiye edilir)'),
-                 ),
-               );
-             }
+    try {
+      // 1. Add to routes_finished
+      await FirebaseFirestore.instance.collection('routes_finished').add({
+        'routeId': _selectedRouteId,
+        'driverId': _uid,
+        'owner_id': _uid,
+        'completedAt': FieldValue.serverTimestamp(),
+      });
+
+      // 2. Check original route for is_collection
+      final routeDoc = await FirebaseFirestore.instance
+          .collection('routes')
+          .doc(_selectedRouteId)
+          .get();
+      if (routeDoc.exists) {
+        final data = routeDoc.data();
+        final isCollection = data?['is_collection'] == true; // Fixed field name
+
+        if (isCollection) {
+          // ✅ Dağıtım rotası sadece stops'ları ters çevir
+          // OSRM hesaplaması YAPILMIYOR - admin optimize etmesi gerekir
+          final stops = List.from(data?['stops'] ?? []);
+          final reversedStops = stops.reversed.toList();
+
+          // Firestore'da zaten varsa noktaları al, yoksa boş bırak
+          List<Map<String, dynamic>> calculatedPoints = [];
+          final points = data?['points'] as List? ?? [];
+          if (points.isNotEmpty) {
+            // Noktaları olduğu gibi kaydet
+            calculatedPoints = (points as List)
+                .whereType<Map<String, dynamic>>()
+                .toList();
+            debugPrint(
+              '[DriverPage] ✅ Orijinal points kullanıldı: ${calculatedPoints.length} nokta',
+            );
+          } else {
+            debugPrint(
+              '[DriverPage] ⚠️ Orijinal points bulunamadı. Admin tarafından manuel optimize tavsiye edilir.',
+            );
           }
-       }
-       
-       if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-             const SnackBar(content: Text('Rota tamamlandı.')),
-          );
-       }
 
-     } on FirebaseException catch (e) {
-       debugPrint('[DriverPage] 🔴 Firebase Permission Hatası: ${e.code}');
-       debugPrint('[DriverPage]    Mesaj: ${e.message}');
-       if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-             SnackBar(content: Text('Permission Hatası: ${e.code}')),
-          );
-       }
-     } catch (e) {
-       debugPrint('Route completion error: $e');
-       if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-             SnackBar(content: Text('Hata: $e')),
-          );
-       }
-     }
+          final newRouteData = {
+            'name': '${data?['name']} (Dağıtım)',
+            'owner_id': _uid,
+            'driver_id': _uid,
+            'stops': reversedStops, // Use OSRM-optimized stop order
+            'passenger_ids': reversedStops
+                .map((stop) => stop['id']?.toString())
+                .whereType<String>()
+                .toList(),
+            'points': calculatedPoints, // Save the calculated optimal path
+            'is_collection': false, // Avoid loop
+            'createdAt': FieldValue.serverTimestamp(),
+            'routeIds': data?['routeIds'],
+          };
+
+          await FirebaseFirestore.instance
+              .collection('routes')
+              .add(newRouteData);
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Dağıtım rotası oluşturuldu. (Admin tarafından optimize tavsiye edilir)',
+                ),
+              ),
+            );
+          }
+        }
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Rota tamamlandı.')));
+      }
+    } catch (e) {
+      debugPrint('Route completion error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Hata: $e')));
+      }
+    }
   }
 
   @override
@@ -867,7 +993,8 @@ class _DriverPageState extends State<DriverPage> {
                                   routePolylinePoints.isNotEmpty
                                   ? routePolylinePoints
                                   : null,
-                              autoCalculateRoute: false, // ✅ OSRM hesaplamasını kapat - kayıtlı rotalar kullan
+                              autoCalculateRoute:
+                                  false, // ✅ OSRM hesaplamasını kapat - kayıtlı rotalar kullan
                               // Avoid recentering during animation to prevent flicker
                               initialCenter: _isAnimating
                                   ? null
@@ -1204,6 +1331,7 @@ class _DriverPageState extends State<DriverPage> {
                                           routeId,
                                           stopsList,
                                           pointsList,
+                                          name,
                                         );
                                       }
                                     },
@@ -1224,36 +1352,69 @@ class _DriverPageState extends State<DriverPage> {
                                                 ),
                                               ),
                                               const SizedBox(height: 8),
-                                              ...passengerStops.asMap().entries.map((entry) {
+                                              ...passengerStops.asMap().entries.map((
+                                                entry,
+                                              ) {
                                                 final idx = entry.key;
                                                 final stop = entry.value;
-                                                
+
                                                 // Exclude last stop if it's likely the destination (and we have multiple stops)
                                                 // Assuming simple list: Start, Stop1, Stop2, End
-                                                if (passengerStops.length > 1 && idx == passengerStops.length - 1) {
+                                                if (passengerStops.length > 1 &&
+                                                    idx ==
+                                                        passengerStops.length -
+                                                            1) {
                                                   return const SizedBox.shrink();
                                                 }
 
-                                                final passengerId = stop['id'] as String?;
+                                                final passengerId =
+                                                    stop['id'] as String?;
                                                 // final passengerName = stop['name'] ?? 'Yolcu';
 
-                                                if (passengerId == null) return const SizedBox.shrink();
+                                                if (passengerId == null)
+                                                  return const SizedBox.shrink();
 
-                                                return FutureBuilder<DocumentSnapshot>(
-                                                  future: FirebaseFirestore.instance.collection('users').doc(passengerId).get(),
+                                                return FutureBuilder<
+                                                  DocumentSnapshot
+                                                >(
+                                                  future: FirebaseFirestore
+                                                      .instance
+                                                      .collection('users')
+                                                      .doc(passengerId)
+                                                      .get(),
                                                   builder: (context, userSnap) {
-                                                    String displayName = 'Yolcu';
-                                                    if (userSnap.hasData && userSnap.data!.exists) {
-                                                      final uData = userSnap.data!.data() as Map<String, dynamic>;
-                                                      displayName = uData['name'] ?? 'Yolcu';
-                                                    } else if (stop['name'] != null) {
-                                                      displayName = stop['name'];
+                                                    String displayName =
+                                                        'Yolcu';
+                                                    final assignedStopName =
+                                                        (stop['stationName'] ??
+                                                                stop['stopName'] ??
+                                                                stop['durakName'] ??
+                                                                stop['name'] ??
+                                                                'Belirtilmemiş durak')
+                                                            .toString();
+
+                                                    if (userSnap.hasData &&
+                                                        userSnap.data!.exists) {
+                                                      final uData =
+                                                          userSnap.data!.data()
+                                                              as Map<
+                                                                String,
+                                                                dynamic
+                                                              >;
+                                                      displayName =
+                                                          uData['name'] ??
+                                                          'Yolcu';
+                                                    } else if (stop['passengerName'] !=
+                                                        null) {
+                                                      displayName =
+                                                          stop['passengerName'];
                                                     }
 
                                                     return Card(
-                                                      margin: const EdgeInsets.only(
-                                                        bottom: 8,
-                                                      ),
+                                                      margin:
+                                                          const EdgeInsets.only(
+                                                            bottom: 8,
+                                                          ),
                                                       child: ListTile(
                                                         dense: true,
                                                         leading: CircleAvatar(
@@ -1268,39 +1429,99 @@ class _DriverPageState extends State<DriverPage> {
                                                         ),
                                                         title: Text(
                                                           displayName,
-                                                          style: const TextStyle(
-                                                            fontSize: 12,
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                          ),
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
                                                         ),
                                                         subtitle: Text(
-                                                          'ID: ${passengerId.substring(0, passengerId.length.clamp(0, 8))}...',
-                                                          style: const TextStyle(
-                                                            fontSize: 11,
-                                                            color: Colors.grey,
-                                                          ),
+                                                          '📍 $assignedStopName',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 11,
+                                                                color: Colors
+                                                                    .black87,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w500,
+                                                              ),
                                                         ),
-                                                        trailing: IconButton(
-                                                          icon: const Icon(
-                                                            Icons.chat_bubble,
-                                                            color: Colors.green,
-                                                            size: 20,
-                                                          ),
-                                                          onPressed: () {
-                                                            _selectPassenger(
-                                                              passengerId,
-                                                              displayName,
-                                                            );
-                                                            setState(() {
-                                                              _showChat = true;
-                                                            });
-                                                          },
-                                                          tooltip: 'Mesaj Gönder',
+                                                        trailing: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            PopupMenuButton<String>(
+                                                              icon: const Icon(
+                                                                Icons.notifications_active,
+                                                                color: Colors.orange,
+                                                                size: 20,
+                                                              ),
+                                                              tooltip: 'Hızlı Mesaj Gönder',
+                                                              onSelected: (value) async {
+                                                                try {
+                                                                  await _driverNotificationService.sendNotification(
+                                                                    passengerId,
+                                                                    value,
+                                                                  );
+                                                                  if (mounted) {
+                                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                                      SnackBar(
+                                                                        content: Text('$displayName\'a bildirim gönderildi'),
+                                                                        duration: const Duration(seconds: 2),
+                                                                      ),
+                                                                    );
+                                                                  }
+                                                                } catch (e) {
+                                                                  if (mounted) {
+                                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                                      const SnackBar(
+                                                                        content: Text('Bildirim gönderilemedi'),
+                                                                        backgroundColor: Colors.red,
+                                                                      ),
+                                                                    );
+                                                                  }
+                                                                }
+                                                              },
+                                                              itemBuilder: (context) => [
+                                                                const PopupMenuItem<String>(
+                                                                  value: '🚗 Yaklaşıyorum',
+                                                                  child: Text('🚗 Yaklaşıyorum'),
+                                                                ),
+                                                                const PopupMenuItem<String>(
+                                                                  value: '📍 Durağa Geldim',
+                                                                  child: Text('📍 Durağa Geldim'),
+                                                                ),
+                                                                const PopupMenuItem<String>(
+                                                                  value: '⏰ Bekliyorum',
+                                                                  child: Text('⏰ Bekliyorum'),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            IconButton(
+                                                              icon: const Icon(
+                                                                Icons.chat_bubble,
+                                                                color: Colors.green,
+                                                                size: 20,
+                                                              ),
+                                                              onPressed: () {
+                                                                _selectPassenger(
+                                                                  passengerId,
+                                                                  displayName,
+                                                                );
+                                                                setState(() {
+                                                                  _showChat = true;
+                                                                });
+                                                              },
+                                                              tooltip:
+                                                                  'Mesaj Gönder',
+                                                            ),
+                                                          ],
                                                         ),
                                                       ),
                                                     );
-                                                  }
+                                                  },
                                                 );
                                               }).toList(),
                                             ],
@@ -1338,4 +1559,16 @@ class _DriverPageState extends State<DriverPage> {
         .where('driver_id', isEqualTo: uid)
         .snapshots();
   }
+}
+
+class _PassengerStopInfo {
+  const _PassengerStopInfo({
+    required this.passengerId,
+    required this.stopName,
+    required this.position,
+  });
+
+  final String passengerId;
+  final String stopName;
+  final LatLng position;
 }

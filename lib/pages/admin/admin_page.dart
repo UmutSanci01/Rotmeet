@@ -49,7 +49,7 @@ class _AdminPageState extends State<AdminPage>
       if (mounted) setState(() => _onMapTap = callback);
     };
     _mapParamsController.calculateRoute = () async {
-      await _mapKey.currentState?.calculateRoute();
+      await _mapKey.currentState?.calculateRoute(isManual: true);
     };
     _mapParamsController.getRoutePolyline = () {
       return _mapKey.currentState?.routePoints ?? [];

@@ -69,21 +69,35 @@ class SharedMap extends StatefulWidget {
 class SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
-  List<LatLng> _routePoints = []; // points interpolated along roads (OSRM)
+  List<Polyline> _routePolylines = []; // Multi-colored polylines for legs
 
-  List<LatLng> get routePoints => _routePoints;
+  List<Color> legColors = [Colors.blue, Colors.red, Colors.green, Colors.orange, Colors.purple, Colors.teal, Colors.pink];
 
+  List<LatLng> get routePoints {
+    if (_routePolylines.isNotEmpty) {
+      final allPoints = <LatLng>[];
+      for (final poly in _routePolylines) {
+        allPoints.addAll(poly.points);
+      }
+      return allPoints;
+    }
+    return _points;
+  }
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
     _points = widget.initialPoints ?? [];
-    // initialize route polyline from provided initialPolylinePoints if present
-    _routePoints = widget.initialPolylinePoints ?? [];
+    // initialize route polylines from provided initialPolylinePoints if present
+    if (widget.initialPolylinePoints != null && widget.initialPolylinePoints!.isNotEmpty) {
+      _routePolylines = [Polyline(points: widget.initialPolylinePoints!, color: Colors.blueAccent, strokeWidth: 5.0)];
+    } else {
+      _routePolylines = [];
+    }
 
     // if no initial polyline provided but we have >1 points, attempt OSRM
-    if (_routePoints.isEmpty && _points.length > 1) {
+    if (_routePolylines.isEmpty && _points.length > 1) {
       WidgetsBinding.instance.addPostFrameCallback((_) => calculateRoute());
     }
   }
@@ -103,7 +117,7 @@ class SharedMapState extends State<SharedMap> {
         calculateRoute();
       } else {
         setState(() {
-          _routePoints = [];
+          _routePolylines = [];
         });
       }
       if (widget.autoCenter && _points.isNotEmpty) {
@@ -115,7 +129,11 @@ class SharedMapState extends State<SharedMap> {
     // If parent provided/updated a precomputed polyline, sync it
     if (widget.initialPolylinePoints != oldWidget.initialPolylinePoints) {
       setState(() {
-        _routePoints = widget.initialPolylinePoints ?? [];
+        if (widget.initialPolylinePoints != null && widget.initialPolylinePoints!.isNotEmpty) {
+          _routePolylines = [Polyline(points: widget.initialPolylinePoints!, color: Colors.blueAccent, strokeWidth: 5.0)];
+        } else {
+          _routePolylines = [];
+        }
       });
     }
     // If initial center changed, move map
@@ -142,7 +160,7 @@ class SharedMapState extends State<SharedMap> {
   void _clearPoints() {
     setState(() {
       _points.clear();
-      _routePoints.clear();
+      _routePolylines.clear();
     });
   }
 
@@ -153,14 +171,14 @@ class SharedMapState extends State<SharedMap> {
     );
   }
 
-  Future<void> calculateRoute() async {
+  Future<void> calculateRoute({bool isManual = false}) async {
     // Disable route calculation if explicitly non-editable and initial points provided,
     // or if the user requested to strictly use points array.
     // For now, if we have initialPolylinePoints, we assume the route is already set and shouldn't be recalculated.
-    // Disable route calculation only if autoCalculateRoute is false.
+    // Disable route calculation only if autoCalculateRoute is false and not triggered manually.
     // We ignore initialPolylinePoints here because if calculateRoute is called explicitly (or via auto-calc),
     // it implies we want to overwrite the initial/static route.
-    if (!widget.autoCalculateRoute) return;
+    if (!widget.autoCalculateRoute && !isManual) return;
     
     if (_points.length < 2) return;
     try {
@@ -175,57 +193,67 @@ class SharedMapState extends State<SharedMap> {
       // Use /trip endpoint for TSP (Traveling Salesman Problem) optimization
       // source=first&destination=last locks the start and end points
       final url = Uri.parse(
-        'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last',
+        'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last&roundtrip=false&steps=true',
       );
       
       final res = await http.get(url).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final body = json.decode(res.body) as Map<String, dynamic>;
-        // /trip endpoint returns 'trips' array instead of 'routes'
+        // Parse legs for multi-colored polylines
+        final List<Polyline> routePolylines = [];
         if (body.containsKey('trips') && (body['trips'] as List).isNotEmpty) {
-          final geo = body['trips'][0]['geometry'];
-          if (geo != null && geo is Map && geo['coordinates'] is List) {
-            final coordsList = geo['coordinates'] as List;
-            final List<LatLng> roadPoints = coordsList.map<LatLng>((c) {
-              // OSRM geojson coords are [lon, lat]
-              final lon = (c[0] as num).toDouble();
-              final lat = (c[1] as num).toDouble();
-              return LatLng(lat, lon);
-            }).toList();
-            
-            // ✅ Remove closed-loop: if last point snaps back to first point
-            if (roadPoints.length > 2) {
-              final firstPoint = roadPoints.first;
-              final lastPoint = roadPoints.last;
-              final distance = const Distance()
-                  .as(LengthUnit.Meter, firstPoint, lastPoint);
-              
-              // If first and last are within 50m (snap tolerance), remove the closing segment
-              if (distance < 50) {
-                roadPoints.removeLast();
-                debugPrint('[SharedMap] 🔄 Closed-loop segment removed: first-last distance = ${distance.toStringAsFixed(1)}m');
+          final trip = body['trips'][0] as Map<String, dynamic>;
+          if (trip.containsKey('legs') && trip['legs'] is List) {
+            final legs = trip['legs'] as List;
+            for (int i = 0; i < legs.length; i++) {
+              final leg = legs[i] as Map<String, dynamic>;
+              if (leg.containsKey('steps') && leg['steps'] is List) {
+                final steps = leg['steps'] as List;
+                final List<LatLng> legPoints = [];
+                for (final step in steps) {
+                  if (step is Map && step.containsKey('geometry') && step['geometry'] is Map) {
+                    final geometry = step['geometry'] as Map;
+                    if (geometry.containsKey('coordinates') && geometry['coordinates'] is List) {
+                      final coords = geometry['coordinates'] as List;
+                      for (final coord in coords) {
+                        if (coord is List && coord.length >= 2) {
+                          final lon = (coord[0] as num).toDouble();
+                          final lat = (coord[1] as num).toDouble();
+                          legPoints.add(LatLng(lat, lon));
+                        }
+                      }
+                    }
+                  }
+                }
+                if (legPoints.isNotEmpty) {
+                  routePolylines.add(Polyline(
+                    points: legPoints,
+                    color: legColors[i % legColors.length],
+                    strokeWidth: 5.0,
+                  ));
+                }
               }
             }
-            
-            setState(() {
-              _routePoints = roadPoints;
-            });
-            
-            // Optional: Log the optimized waypoint order from the response
-            if (body.containsKey('waypoints') && body['waypoints'] is List) {
-              final waypoints = body['waypoints'] as List;
-              debugPrint('🛣️ OSRM Optimized waypoint order: ${waypoints.map((w) => w['waypoint_index']).toList()}');
-            }
-            return;
           }
         }
+        
+        setState(() {
+          _routePolylines = routePolylines;
+        });
+        
+        // Optional: Log the optimized waypoint order from the response
+        if (body.containsKey('waypoints') && body['waypoints'] is List) {
+          final waypoints = body['waypoints'] as List;
+          debugPrint('🛣️ OSRM Optimized waypoint order: ${waypoints.map((w) => w['waypoint_index']).toList()}');
+        }
+        return;
       }
     } catch (e) {
       // ignore and fallthrough to clearing route
       debugPrint("❌ Route calculation error: $e");
     }
-  // if anything fails, clear routePoints so UI falls back to direct lines
-    // if (mounted) setState(() => _routePoints = []); // Optional: keep direct lines if failed
+  // if anything fails, clear routePolylines so UI falls back to direct lines
+    // if (mounted) setState(() => _routePolylines = []); // Optional: keep direct lines if failed
   }
 
   void fitBounds(List<LatLng> points) {
@@ -295,22 +323,16 @@ class SharedMapState extends State<SharedMap> {
                         ),
                       // If we've fetched a road-following route, draw it. Otherwise
                       // draw a straight polyline between the points (useful in edit mode).
-                      if (_routePoints.isNotEmpty)
+                      if (_routePolylines.isNotEmpty)
                         PolylineLayer(
-                          polylines: [
-                            Polyline(
-                              points: _routePoints,
-                              color: Colors.blueAccent,
-                              strokeWidth: 4.0,
-                            ),
-                          ],
+                          polylines: _routePolylines,
                         )
                       else if (_points.length > 1)
                         PolylineLayer(
                           polylines: [
                             Polyline(
                               points: _points,
-                              color: Colors.blue.withOpacity(0.7),
+                              color: Colors.blue,
                               strokeWidth: 2.5,
                             ),
                           ],
@@ -541,7 +563,7 @@ class SharedMapState extends State<SharedMap> {
                   label: const Text('Temizle'),
                 ),
                 ElevatedButton.icon(
-                  onPressed: _points.length > 1 ? calculateRoute : null,
+                  onPressed: _points.length > 1 ? () => calculateRoute(isManual: true) : null,
                   icon: const Icon(Icons.route),
                   label: const Text('Rota'),
                 ),
