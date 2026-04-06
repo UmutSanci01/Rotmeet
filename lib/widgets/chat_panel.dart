@@ -106,43 +106,51 @@ class _ChatPanelState extends State<ChatPanel> {
       return Stream.value([]);
     }
 
-    // Simple query: get all messages for this route (no orderBy to avoid index requirement)
-    return FirebaseFirestore.instance
+    // Query 1: Messages sent by current user to other user
+    final sentMessages = FirebaseFirestore.instance
         .collection('messages')
+        .where('fromUserId', isEqualTo: currentUserId)
+        .where('toUserId', isEqualTo: widget.otherUserId)
         .where('routeId', isEqualTo: widget.routeId)
-        .snapshots()
-        .map((snapshot) {
-          final allMessages = <Map<String, dynamic>>[];
+        .snapshots();
 
-          for (var doc in snapshot.docs) {
-            final data = doc.data();
-            final fromUserId = data['fromUserId'];
-            final toUserId = data['toUserId'];
+    // Query 2: Messages received by current user from other user
+    final receivedMessages = FirebaseFirestore.instance
+        .collection('messages')
+        .where('fromUserId', isEqualTo: widget.otherUserId)
+        .where('toUserId', isEqualTo: currentUserId)
+        .where('routeId', isEqualTo: widget.routeId)
+        .snapshots();
 
-            // Filter: only messages between current user and other user
-            if ((fromUserId == currentUserId &&
-                    toUserId == widget.otherUserId) ||
-                (fromUserId == widget.otherUserId &&
-                    toUserId == currentUserId)) {
-              allMessages.add(data);
-            }
-          }
+    // Combine the two streams
+    return sentMessages.asyncMap((sentSnapshot) async {
+      final receivedSnapshot = await receivedMessages.first;
+      final allMessages = <Map<String, dynamic>>[];
 
-          // Sort by timestamp client-side (newest first for display)
-          allMessages.sort((a, b) {
-            final aTime = (a['timestamp'] as Timestamp?)?.toDate();
-            final bTime = (b['timestamp'] as Timestamp?)?.toDate();
+      // Add sent messages
+      for (var doc in sentSnapshot.docs) {
+        allMessages.add(doc.data());
+      }
 
-            // Handle null timestamps (pending writes)
-            if (aTime == null && bTime == null) return 0;
-            if (aTime == null) return 1; // Put pending at end
-            if (bTime == null) return -1;
+      // Add received messages
+      for (var doc in receivedSnapshot.docs) {
+        allMessages.add(doc.data());
+      }
 
-            return bTime.compareTo(aTime);
-          });
+      // Sort by timestamp (newest first)
+      allMessages.sort((a, b) {
+        final aTime = (a['timestamp'] as Timestamp?)?.toDate();
+        final bTime = (b['timestamp'] as Timestamp?)?.toDate();
 
-          return allMessages;
-        });
+        if (aTime == null && bTime == null) return 0;
+        if (aTime == null) return 1;
+        if (bTime == null) return -1;
+
+        return bTime.compareTo(aTime);
+      });
+
+      return allMessages;
+    });
   }
 
   @override
