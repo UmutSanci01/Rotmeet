@@ -198,6 +198,8 @@ class _DriverPageState extends State<DriverPage> {
         (stop) => stop['id'] != null && stop['id'] != _uid,
       ).toList();
 
+      debugPrint('[DriverPage] Yolcu listesi: ${passengerStops.length} yolcu bulundu');
+
       if (passengerStops.isNotEmpty) {
         // Show dialog with passenger list
         Future.delayed(const Duration(milliseconds: 300), () {
