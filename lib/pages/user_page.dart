@@ -544,9 +544,11 @@ class _UserPageState extends State<UserPage> {
     String locationSource = 'Durağım';
 
     try {
+      final String _uid = FirebaseAuth.instance.currentUser!.uid;
       final liveLocationSnap = await FirebaseFirestore.instance
           .collection('live_locations')
           .where('routeId', isEqualTo: _selectedRouteId)
+          .where('user_ids', arrayContains: _uid) // Kuralı geçmek için şart!
           .limit(1)
           .get();
 
@@ -793,9 +795,12 @@ class _UserPageState extends State<UserPage> {
     _updateEta();
 
     // Live location değişikliklerini dinle ve hemen ETA güncelle
+    final String _uid = FirebaseAuth.instance.currentUser!.uid;
     _liveLocationSubscription = FirebaseFirestore.instance
         .collection('live_locations')
         .where('routeId', isEqualTo: _selectedRouteId)
+        // İŞTE SİHİRLİ SATIR BURASI: Firebase'e kuralı sağladığını ispatlıyorsun!
+        .where('user_ids', arrayContains: _uid)
         .snapshots()
         .listen(
           (snapshot) {
@@ -847,8 +852,10 @@ class _UserPageState extends State<UserPage> {
 
   void _startActiveRoutesListener() {
     _activeRoutesSubscription?.cancel();
+    final String _uid = FirebaseAuth.instance.currentUser!.uid;
     _activeRoutesSubscription = FirebaseFirestore.instance
         .collection('live_locations')
+        .where('user_ids', arrayContains: _uid) // Sadece kullanıcının bulunduğu route'ları dinle
         .snapshots()
         .listen((snapshot) {
           final newActiveIds = snapshot.docs
