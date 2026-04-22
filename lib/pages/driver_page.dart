@@ -128,7 +128,7 @@ class _DriverPageState extends State<DriverPage> {
         }
       }
     } catch (e) {
-      print('[DriverPage] Driver name load error: $e');
+      // driver name load error
     }
   }
 
@@ -147,20 +147,15 @@ class _DriverPageState extends State<DriverPage> {
     List<dynamic>? points,
     String? routeName,
   ) {
-    debugPrint('[DriverPage] 📍 Rota seçimi:');
-    debugPrint('  Route ID: $routeId');
-    debugPrint('  🛑 Stops: ${stops?.length ?? 0} adet');
-    debugPrint('  🛣️ Points (kayıtlı rota): ${points?.length ?? 0} adet');
-    
+    // route selection (logs suppressed)
+
     if (stops != null && stops.isNotEmpty) {
-      debugPrint('[DriverPage] First stop: ${stops.first}');
+      // first stop available
     }
 
     // ⚠️ Uyarı: Points boş ise
     if (points == null || (points as List).isEmpty) {
-      debugPrint(
-        '[DriverPage] ⚠️ Uyarı: Rota parametrelerinde points bulunamadı (Fallback: düz çizgiler)',
-      );
+      // points missing - fallback will be used
     }
 
     // Prevent stopping animation if re-selecting the same route
@@ -442,11 +437,11 @@ class _DriverPageState extends State<DriverPage> {
           );
           _notifiedStopPassengerIds.add(stop.passengerId);
 
-          debugPrint('[DriverPage] ✅ Durak bildirim gönderildi: ${stop.stopName}');
+          // stop arrival notification sent
         }
       }
     } catch (e) {
-      debugPrint('[DriverPage] Stop arrival notification error: $e');
+      // stop arrival notification error (ignored)
     } finally {
       _isArrivalCheckRunning = false;
     }
@@ -476,26 +471,19 @@ class _DriverPageState extends State<DriverPage> {
 
       if (polylinePoints.isNotEmpty) {
         _animPath = polylinePoints;
-        debugPrint(
-          '[DriverPage] ✅ Kayıtlı rota kullanıldı: ${polylinePoints.length} nokta',
-        );
+        // using saved polyline points
         return;
       }
     }
 
     // Fallback: Stops arası düz çizgiler
     _animPath = _stopsToLatLngs(_selectedStops);
-    debugPrint(
-      '[DriverPage] ⚠️ Fallback: Stops arası düz çizgiler (${_selectedStops.length} stop)',
-    );
+    // fallback: straight lines between stops
   }
 
   void _startRouteAnimation() async {
     if (_isAnimating || _selectedStops.length < 2 || _selectedRouteId == null) {
-      debugPrint('[DriverPage] ❌ Animasyon başlatılmadı:');
-      debugPrint('   _isAnimating: $_isAnimating');
-      debugPrint('   stops count: ${_selectedStops.length}');
-      debugPrint('   selectedRouteId: $_selectedRouteId');
+      // animation not started due to invalid state
       return;
     }
 
@@ -509,14 +497,12 @@ class _DriverPageState extends State<DriverPage> {
         routeName: _selectedRouteName ?? 'Servis',
       );
     } catch (e) {
-      debugPrint('[DriverPage] Route session start notification error: $e');
+      // route session start notification error (ignored)
     }
 
     await _prepareAnimPath();
     if (_animPath.length < 2) {
-      debugPrint(
-        '[DriverPage] ❌ Animasyon path yetersiz: ${_animPath.length} nokta',
-      );
+      // animation path insufficient
       return;
     }
 
@@ -528,11 +514,8 @@ class _DriverPageState extends State<DriverPage> {
     });
     
     // Debug: animasyon path'i
-    debugPrint('[DriverPage] 🎬 Animasyon başladı:');
-    debugPrint('   Path length: ${_animPath.length} nokta');
-    debugPrint('   İlk nokta: ${_animPath.first}');
-    debugPrint('   Son nokta: ${_animPath.last}');
-    
+    // animation started
+
     // push initial position to map immediately
     _liveVehiclePos.value = _animPath.first;
 
@@ -549,8 +532,8 @@ class _DriverPageState extends State<DriverPage> {
               _animPath.first.latitude,
               _animPath.first.longitude,
             ),
-            'owner_id': _currentRouteOwnerId ?? _uid, // Use route owner, fallback to driver
-            'user_ids': _currentRouteUserIds, // Add user IDs for permission
+            'owner_id': _uid,
+            'user_ids': passengerIds,
             'timestamp': FieldValue.serverTimestamp(),
           }).then((_) {
             debugPrint('[DriverPage] ✅ live_locations başarıyla oluşturuldu');
@@ -568,7 +551,7 @@ class _DriverPageState extends State<DriverPage> {
             }
           });
     } catch (e) {
-      debugPrint('[DriverPage] ❌ live_locations oluşturma exception: $e');
+      // failed to create live_locations
     }
 
     final distance = const Distance();
@@ -640,8 +623,8 @@ class _DriverPageState extends State<DriverPage> {
                   _animatingPos!.latitude,
                   _animatingPos!.longitude,
                 ),
-                'owner_id': _currentRouteOwnerId ?? _uid, // Use route owner, fallback to driver
-                'user_ids': _currentRouteUserIds, // Add user IDs for permission
+                'owner_id': _uid,
+                'user_ids': passengerIds,
                 'timestamp': FieldValue.serverTimestamp(),
               }).then((_) {
                 debugPrint('[DriverPage] ✅ live_locations başarıyla güncellendi');
@@ -657,7 +640,7 @@ class _DriverPageState extends State<DriverPage> {
                 }
               });
         } catch (e) {
-          debugPrint('[DriverPage] ❌ live_locations güncelleme exception: $e');
+          // failed to update live_locations
         }
       }
     });
@@ -694,7 +677,7 @@ class _DriverPageState extends State<DriverPage> {
             }
           });
     } catch (e) {
-      debugPrint('[DriverPage] ❌ live_locations silme exception: $e');
+      // failed to delete live_locations
     }
 
     if (finished) {
@@ -713,7 +696,7 @@ class _DriverPageState extends State<DriverPage> {
             routeName: _selectedRouteName,
           ),
         );
-        debugPrint('[DriverPage] 🏭 Fabrikaya ulaşıldı - tüm yolculara bildirim gönderildi');
+        // factory arrival notifications sent
       }
       // Automatically complete the route without dialog
       _completeRoute();
@@ -781,13 +764,9 @@ class _DriverPageState extends State<DriverPage> {
             calculatedPoints = (points as List)
                 .whereType<Map<String, dynamic>>()
                 .toList();
-            debugPrint(
-              '[DriverPage] ✅ Orijinal points kullanıldı: ${calculatedPoints.length} nokta',
-            );
+            // original points used
           } else {
-            debugPrint(
-              '[DriverPage] ⚠️ Orijinal points bulunamadı. Admin tarafından manuel optimize tavsiye edilir.',
-            );
+            // original points not found; admin optimization recommended
           }
 
           final newRouteData = {
@@ -827,7 +806,7 @@ class _DriverPageState extends State<DriverPage> {
         ).showSnackBar(const SnackBar(content: Text('Rota tamamlandı.')));
       }
     } catch (e) {
-      debugPrint('Route completion error: $e');
+      // route completion error
       if (mounted) {
         ScaffoldMessenger.of(
           context,
@@ -959,9 +938,7 @@ class _DriverPageState extends State<DriverPage> {
                     }
                     final initialPoints = _cachedInitialPoints;
 
-                    debugPrint(
-                      '[DriverPage.SharedMap] initialPoints count: ${initialPoints.length}',
-                    );
+                    // SharedMap initialPoints count: ${initialPoints.length}
 
                     // ✅ Animasyon sırasında lokal konumu tercih et (Firestore'dan oku değil)
                     LatLng? computedCenter;
@@ -1215,6 +1192,8 @@ class _DriverPageState extends State<DriverPage> {
                               routeIdSet.addAll(routeIds.whereType<String>());
                             }
 
+                            // user routeIds: $routeIds
+
                             final filteredDocs = (routeSnap.data?.docs ?? [])
                                 .where((doc) {
                                   final docData =
@@ -1225,7 +1204,7 @@ class _DriverPageState extends State<DriverPage> {
                                   final isInRouteIds = routeIdSet.contains(
                                     doc.id,
                                   );
-                                  
+                                  // route ${doc.id} filter status: isDriver=$isDriver, isInRouteIds=$isInRouteIds
                                   return isDriver || isInRouteIds;
                                 })
                                 .toList();
