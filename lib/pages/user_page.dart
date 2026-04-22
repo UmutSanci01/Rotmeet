@@ -547,6 +547,7 @@ class _UserPageState extends State<UserPage> {
     // querying live_locations for arrival time
 
     try {
+      final String _uid = FirebaseAuth.instance.currentUser!.uid;
       final liveLocationSnap = await FirebaseFirestore.instance
           .collection('live_locations')
           .where('routeId', isEqualTo: _selectedRouteId)
@@ -864,6 +865,7 @@ class _UserPageState extends State<UserPage> {
     if (currentUserUid == null) return;
 
     _activeRoutesSubscription?.cancel();
+    final String _uid = FirebaseAuth.instance.currentUser!.uid;
     _activeRoutesSubscription = FirebaseFirestore.instance
       .collection('live_locations')
       .where('user_ids', arrayContains: currentUserUid)
