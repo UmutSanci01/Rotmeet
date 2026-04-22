@@ -174,7 +174,9 @@ class _UserPageState extends State<UserPage> {
 
   void _startPersonalizedEta(String routeId) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
+    if (uid == null) {
+      return;
+    }
 
     _personalizedEtaSubscription?.cancel();
     _usePersonalizedEta = true;
@@ -191,29 +193,29 @@ class _UserPageState extends State<UserPage> {
           _etaDistanceKm = state.distanceKm;
           _etaMinutes = state.etaMinutes;
           _etaTextNotifier.value = state.text;
-        });
+        }, onError: (error) { /* ignore for now */ });
   }
 
   Future<void> _loadCurrentUserName() async {
     try {
-      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-      if (currentUserId == null) return;
-
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(currentUserId)
-          .get();
-
-      if (userDoc.exists) {
-        final userData = userDoc.data() as Map<String, dynamic>?;
-        if (mounted) {
-          setState(() {
-            _currentUserName = userData?['name'] ?? 'Yolcu';
-          });
+        final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+        if (currentUserId == null) return;
+  
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(currentUserId)
+            .get();
+  
+        if (userDoc.exists) {
+          final userData = userDoc.data() as Map<String, dynamic>?;
+          if (mounted) {
+            setState(() {
+              _currentUserName = userData?['name'] ?? 'Yolcu';
+            });
+          }
         }
-      }
     } catch (e) {
-      print('[UserPage] Current user name load error: $e');
+      // ignore errors silently
     }
   }
 
@@ -303,6 +305,7 @@ class _UserPageState extends State<UserPage> {
     List<dynamic>? points,
     String? driverId,
   ) {
+    // route selected (silent)
     setState(() {
       _selectedRouteId = routeId;
       _selectedStops = stops ?? [];
@@ -327,9 +330,7 @@ class _UserPageState extends State<UserPage> {
               }
             }
           })
-          .catchError((e) {
-            // debugPrint('Driver name error: $e');
-          });
+          .catchError((e) { /* ignore */ });
     }
 
     // Cache initial points (Start + User Stop + End) to avoid rebuilds
@@ -542,23 +543,30 @@ class _UserPageState extends State<UserPage> {
     // Try to get live vehicle position from Firebase
     LatLng? targetLocation;
     String locationSource = 'Durağım';
+    final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+    // querying live_locations for arrival time
 
     try {
       final liveLocationSnap = await FirebaseFirestore.instance
           .collection('live_locations')
           .where('routeId', isEqualTo: _selectedRouteId)
+          .where('user_ids', arrayContains: currentUserId)
           .limit(1)
           .get();
 
+      // live_locations query finished
       if (liveLocationSnap.docs.isNotEmpty) {
         final data = liveLocationSnap.docs.first.data();
         final pos = data['position'];
         if (pos != null && pos is GeoPoint) {
           targetLocation = LatLng(pos.latitude, pos.longitude);
           locationSource = 'Araç Konumu';
+          // live vehicle position found
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      // live_locations query error
+    }
 
     // If no live vehicle, use user's own stop
     if (targetLocation == null && _selectedStops.isNotEmpty) {
@@ -785,6 +793,7 @@ class _UserPageState extends State<UserPage> {
 
   // --- Gerçek zamanlı ETA (every 3-5s) from live vehicle to user's current location ---
   void _startEtaTimer() {
+    // ETA timer started
     _etaTimer?.cancel();
     _liveLocationSubscription?.cancel();
     _rtaCalculator.clearPositionHistory();
@@ -793,12 +802,19 @@ class _UserPageState extends State<UserPage> {
     _updateEta();
 
     // Live location değişikliklerini dinle ve hemen ETA güncelle
+    final currentUserUid = FirebaseAuth.instance.currentUser?.uid;
+    // suppress debug: current user and selected route
+    if (currentUserUid == null) return;
+
+    // opening live_locations stream
     _liveLocationSubscription = FirebaseFirestore.instance
         .collection('live_locations')
         .where('routeId', isEqualTo: _selectedRouteId)
+        .where('user_ids', arrayContains: currentUserUid)
         .snapshots()
         .listen(
           (snapshot) {
+            // live_locations snapshot received
             // print('[UserPage] 📡 Live location snapshot geldi (${snapshot.docs.length} doc)');
             if (snapshot.docs.isNotEmpty) {
               final data = snapshot.docs.first.data();
@@ -820,9 +836,7 @@ class _UserPageState extends State<UserPage> {
               }
             }
           },
-          onError: (error) {
-            // debugPrint('Live location error: $error');
-          },
+          onError: (error) { /* live location stream error */ },
         );
 
     // Periyodik güncelleme (fallback, 3 saniyede bir)
@@ -846,11 +860,15 @@ class _UserPageState extends State<UserPage> {
   StreamSubscription<QuerySnapshot>? _activeRoutesSubscription;
 
   void _startActiveRoutesListener() {
+    final currentUserUid = FirebaseAuth.instance.currentUser?.uid;
+    if (currentUserUid == null) return;
+
     _activeRoutesSubscription?.cancel();
     _activeRoutesSubscription = FirebaseFirestore.instance
-        .collection('live_locations')
-        .snapshots()
-        .listen((snapshot) {
+      .collection('live_locations')
+      .where('user_ids', arrayContains: currentUserUid)
+      .snapshots()
+      .listen((snapshot) {
           final newActiveIds = snapshot.docs
               .map(
                 (d) =>
@@ -1504,6 +1522,26 @@ class _UserPageState extends State<UserPage> {
           return const Center(child: CircularProgressIndicator());
         }
 
+        if (routeSnap.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.red),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Rotalar yüklenirken hata: ${routeSnap.error}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
         final routes = routeSnap.data?.docs ?? [];
         routes.sort((a, b) {
           final aData = a.data() as Map<String, dynamic>;
@@ -1592,14 +1630,12 @@ class _UserPageState extends State<UserPage> {
   /// Stream routes by their document IDs (from routeIds array)
   Stream<QuerySnapshot> _buildUserRoutesStream(List<String> routeIds) {
     final currentUserUid = FirebaseAuth.instance.currentUser?.uid;
-    if (currentUserUid == null) {
-      return Stream.empty();
-    }
-
+    if (currentUserUid == null) return Stream.empty();
     // Use owner-based permission for passenger route display.
     return FirebaseFirestore.instance
         .collection('routes')
         .where('user_ids', arrayContains: currentUserUid)
-        .snapshots();
+        .snapshots()
+        .handleError((error) { /* ignore */ });
   }
 }
