@@ -32,7 +32,6 @@ class UserPage extends StatefulWidget {
 
 class _UserPageState extends State<UserPage> {
   LatLng? _myLocation;
-  bool _loadingLocation = true;
   String? _selectedRouteId;
   List<dynamic> _selectedStops = [];
   List<dynamic> _routePoints = [];
@@ -231,7 +230,6 @@ class _UserPageState extends State<UserPage> {
       if (pos != null) {
         setState(() {
           _myLocation = LatLng(pos.latitude, pos.longitude);
-          _loadingLocation = false;
         });
         return;
       }
@@ -243,7 +241,6 @@ class _UserPageState extends State<UserPage> {
     try {
       final currentUserId = FirebaseAuth.instance.currentUser?.uid;
       if (currentUserId == null) {
-        setState(() => _loadingLocation = false);
         return;
       }
 
@@ -284,7 +281,6 @@ class _UserPageState extends State<UserPage> {
               if (position is GeoPoint) {
                 setState(() {
                   _myLocation = LatLng(position.latitude, position.longitude);
-                  _loadingLocation = false;
                 });
                 return;
               }
@@ -293,10 +289,8 @@ class _UserPageState extends State<UserPage> {
         }
       }
 
-      setState(() => _loadingLocation = false);
     } catch (e) {
       if (mounted) {
-        setState(() => _loadingLocation = false);
       }
     }
   }
