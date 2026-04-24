@@ -1,3 +1,5 @@
+// ignore_for_file: unused_element, unused_import, unused_local_variable
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
@@ -207,7 +209,7 @@ class _UserPageState extends State<UserPage> {
             .get();
   
         if (userDoc.exists) {
-          final userData = userDoc.data() as Map<String, dynamic>?;
+          final userData = userDoc.data();
           if (mounted) {
             setState(() {
               _currentUserName = userData?['name'] ?? 'Yolcu';
@@ -254,7 +256,7 @@ class _UserPageState extends State<UserPage> {
       if (!mounted) return;
 
       if (userDoc.exists) {
-        final userData = userDoc.data() as Map<String, dynamic>?;
+        final userData = userDoc.data();
         final routeIds = (userData?['routeIds'] as List?)?.cast<String>() ?? [];
 
         // Try to find user's stop in any route
@@ -265,7 +267,7 @@ class _UserPageState extends State<UserPage> {
               .get();
 
           if (routeDoc.exists) {
-            final routeData = routeDoc.data() as Map<String, dynamic>?;
+            final routeData = routeDoc.data();
             final stops =
                 (routeData?['stops'] as List?)?.cast<Map<String, dynamic>>() ??
                 [];
@@ -322,7 +324,7 @@ class _UserPageState extends State<UserPage> {
           .get()
           .then((doc) {
             if (doc.exists) {
-              final data = doc.data() as Map<String, dynamic>?;
+              final data = doc.data();
               if (mounted) {
                 setState(() {
                   _selectedDriverName = data?['name'] ?? 'Sürücü';
@@ -874,7 +876,7 @@ class _UserPageState extends State<UserPage> {
           final newActiveIds = snapshot.docs
               .map(
                 (d) =>
-                    (d.data() as Map<String, dynamic>)['routeId'] as String? ??
+                    (d.data())['routeId'] as String? ??
                     '',
               )
               .where((id) => id.isNotEmpty)
@@ -1135,7 +1137,7 @@ class _UserPageState extends State<UserPage> {
 
     if (_routePoints.isEmpty) {
       // print('[UserPage] ⚠️  _routePoints boş, basit ETA hesaplanacak');
-      final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation!);
+      final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation);
       const averageSpeed = 60.0;
       final minutes = dKm / averageSpeed * 60.0;
       _updateSimpleEtaText(dKm, minutes);
@@ -1153,7 +1155,7 @@ class _UserPageState extends State<UserPage> {
         // ... (omitted for brevity, relying on cache)
         final dKm = _calculateDistance(
           _currentLiveVehiclePos!,
-          targetLocation!,
+          targetLocation,
         );
         _updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
         return;
@@ -1175,7 +1177,7 @@ class _UserPageState extends State<UserPage> {
       final dist = fullEta['remainingDistance'] as double;
 
       _updateSimpleEtaText(dist, etaMinutes);
-    } catch (e, stackTrace) {
+    } catch (e) {
       // Fallback
       final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation);
       _updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
