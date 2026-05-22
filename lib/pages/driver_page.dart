@@ -1,3 +1,5 @@
+// ignore_for_file: unused_element
+
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,8 +9,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 import 'login_page.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 import '../services/route_session_service.dart';
 import '../services/driver_notification_service.dart';
 
@@ -120,7 +120,7 @@ class _DriverPageState extends State<DriverPage> {
           .get();
 
       if (driverDoc.exists) {
-        final data = driverDoc.data() as Map<String, dynamic>?;
+        final data = driverDoc.data();
         if (mounted) {
           setState(() {
             _currentDriverName = data?['name'] ?? 'Şoför';
@@ -154,7 +154,7 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     // ⚠️ Uyarı: Points boş ise
-    if (points == null || (points as List).isEmpty) {
+    if (points == null || (points).isEmpty) {
       // points missing - fallback will be used
     }
 
@@ -292,7 +292,7 @@ class _DriverPageState extends State<DriverPage> {
       
       if (routeDoc.exists) {
         
-        final data = routeDoc.data() as Map<String, dynamic>?;
+        final data = routeDoc.data();
         
         setState(() {
           _currentRouteOwnerId = data?['owner_id'];
@@ -761,7 +761,7 @@ class _DriverPageState extends State<DriverPage> {
           final points = data?['points'] as List? ?? [];
           if (points.isNotEmpty) {
             // Noktaları olduğu gibi kaydet
-            calculatedPoints = (points as List)
+            calculatedPoints = (points)
                 .whereType<Map<String, dynamic>>()
                 .toList();
             // original points used
@@ -1256,7 +1256,7 @@ class _DriverPageState extends State<DriverPage> {
                                 final isSelected = _selectedRouteId == routeId;
 
                                 // Get passengers from stops
-                                final passengerStops = (stopsList as List)
+                                final passengerStops = (stopsList)
                                     .whereType<Map<String, dynamic>>()
                                     .where(
                                       (s) => s['id'] != null && s['id'] != _uid,
