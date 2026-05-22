@@ -51,14 +51,23 @@ class PersonalizedEtaService {
         }
         _route = AppRoute.fromDoc(doc);
       },
+      onError: (error) {
+        print('[PersonalizedEtaService] ❌ Routes stream hatası: $error');
+        _controller.add(PersonalizedEtaState.waiting('Rota yüklenirken hata'));
+      },
     );
 
+    print('[PersonalizedEtaService] 🔴 live_locations stream açılıyor (routeId: $routeId, user_ids contains: $userId)');
     _liveSub = _firestore
         .collection('live_locations')
         .where('routeId', isEqualTo: routeId)
+        .where('user_ids', arrayContains: userId)
         .limit(1)
         .snapshots()
-        .listen(_onLiveLocation);
+        .listen(_onLiveLocation, onError: (error) {
+          print('[PersonalizedEtaService] ❌ Live locations stream hatası: $error');
+          _controller.add(PersonalizedEtaState.waiting('Sürücü konumu yüklenirken hata'));
+        });
 
     return _controller.stream;
   }
