@@ -27,6 +27,9 @@ class _AdminPageState extends State<AdminPage>
   List<LatLng> _markers = [];
   List<LatLng> _polyline = [];
   List<String> _pointLabels = [];
+  // Meeting points and walking lines (rendered separately)
+  List<LatLng> _meetingPointMarkers = [];
+  List<List<LatLng>> _walkingLines = [];
 
   Function(LatLng)? _onMapTap;
   bool _autoCalculateRoute = true;
@@ -44,6 +47,12 @@ class _AdminPageState extends State<AdminPage>
     };
     _mapParamsController.setPolyline = (polyline) {
       if (mounted) setState(() => _polyline = polyline);
+    };
+    _mapParamsController.setMeetingPoints = (meetingPoints) {
+      if (mounted) setState(() => _meetingPointMarkers = meetingPoints);
+    };
+    _mapParamsController.setWalkingLines = (lines) {
+      if (mounted) setState(() => _walkingLines = lines);
     };
     _mapParamsController.setOnTap = (callback) {
       if (mounted) setState(() => _onMapTap = callback);
@@ -116,6 +125,8 @@ class _AdminPageState extends State<AdminPage>
               showControls: false,
               initialPoints: _markers,
               initialPolylinePoints: _polyline,
+              meetingPoints: _meetingPointMarkers,
+              walkingLines: _walkingLines,
               pointLabels: _pointLabels,
 
               autoCenter: false, // Don't auto-move on update. Let controller do explicit fits.

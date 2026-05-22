@@ -143,14 +143,16 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       setState(() {
         _meetingPoints = result['meetingPoints'] as List<MeetingPoint>;
         _walkingLines = result['walkingLines'] as List<List<LatLng>>;
+        // _optimizedTripRoute now contains the DENSE road-following geometry
+        // returned by the OSRM Route API (not just the sparse medoid waypoints).
         _optimizedTripRoute = result['optimizedTripRoute'] as List<LatLng>;
         _calculating = false;
       });
 
-      // Update map controller
-      widget.mapController.setMarkers?.call(_meetingPoints.map((m) => m.position).toList());
+      // Update map controller: send meeting points (pink markers), walking lines, and dense route polyline
+      widget.mapController.setMeetingPoints?.call(_meetingPoints.map((m) => m.position).toList());
+      widget.mapController.setWalkingLines?.call(_walkingLines);
       widget.mapController.setPolyline?.call(_optimizedTripRoute);
-      // TODO: Add walking lines to map controller (may need shared_map.dart update)
 
       if (_meetingPoints.isNotEmpty) {
         widget.mapController.fitBounds?.call(_meetingPoints.map((m) => m.position).toList());

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 /// A passenger with a fixed pickup coordinate.
@@ -202,10 +204,41 @@ Future<Map<String, dynamic>> generateFullRoutingData(
   final optimizedTripRoute =
       await calculateOptimizedTrip(snappedMeetingPoints, destination);
 
+  // --- OSRM Route API integration ---
+  // After we have the ordered sparse itinerary (Start -> medoids -> End)
+  // request the OSRM Route API to receive a dense geometry that follows the road network.
+  List<LatLng> denseRoute = List<LatLng>.from(optimizedTripRoute);
+  try {
+    // Build coordinate string in OSRM format: lon,lat;lon,lat;...
+    final coords = optimizedTripRoute.map((p) => '${p.longitude},${p.latitude}').join(';');
+    final url = Uri.parse('http://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
+
+    final resp = await http.get(url).timeout(const Duration(seconds: 8));
+    if (resp.statusCode == 200) {
+      final j = json.decode(resp.body) as Map<String, dynamic>;
+      if (j['code'] == 'Ok' && (j['routes'] as List).isNotEmpty) {
+        final geom = (j['routes'] as List).first['geometry'] as Map<String, dynamic>?;
+        if (geom != null && geom['coordinates'] is List) {
+          final coordsList = (geom['coordinates'] as List).cast<List<dynamic>>();
+          denseRoute = coordsList
+              .map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
+              .toList();
+        }
+      }
+    } else {
+      // Non-200 from OSRM - fall back to sparse itinerary
+      // (Do not throw to keep the pipeline resilient.)
+    }
+  } catch (e) {
+    // Network/timeout/formatting errors: fall back to the sparse optimizedTripRoute.
+    // This ensures the caller still receives a valid route even if OSRM fails.
+  }
+
   return {
     'meetingPoints': snappedMeetingPoints,
     'walkingLines': walkingLines,
-    'optimizedTripRoute': optimizedTripRoute,
+    // Return the dense (road-following) geometry as the optimized trip route.
+    'optimizedTripRoute': denseRoute,
     'clusters': clusters,
   };
 }

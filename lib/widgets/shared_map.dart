@@ -39,6 +39,8 @@ class SharedMap extends StatefulWidget {
     this.showControls = true,
     this.hideMapTiles = false,
     this.pointLabels,
+    this.meetingPoints,
+    this.walkingLines,
     this.markerBuilder,
     this.autoCenter = true,
     this.livePositionNotifier,
@@ -53,6 +55,8 @@ class SharedMap extends StatefulWidget {
 
   final bool hideMapTiles;
   final List<String>? pointLabels;
+  final List<LatLng>? meetingPoints;
+  final List<List<LatLng>>? walkingLines;
   /// Custom builder for markers. If provided, overrides default marker rendering.
   /// Returns the widget to be displayed inside the Marker.
   final Widget Function(BuildContext context, int index, LatLng point)? markerBuilder;
@@ -321,6 +325,17 @@ class SharedMapState extends State<SharedMap> {
                           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                           userAgentPackageName: 'com.example.rotmeet',
                         ),
+                      // Walking lines: thin, distinct color under the main route
+                      if (widget.walkingLines != null && widget.walkingLines!.isNotEmpty)
+                        PolylineLayer(
+                          polylines: widget.walkingLines!
+                              .map((line) => Polyline(
+                                    points: line,
+                                    color: Colors.orange.withOpacity(0.9),
+                                    strokeWidth: 2.0,
+                                  ))
+                              .toList(),
+                        ),
                       // If we've fetched a road-following route, draw it. Otherwise
                       // draw a straight polyline between the points (useful in edit mode).
                       if (_routePolylines.isNotEmpty)
@@ -431,6 +446,31 @@ class SharedMapState extends State<SharedMap> {
                             ),
                         ],
                       ),
+
+                      // Meeting points (pink) rendered above stop markers so they are prominent
+                      if (widget.meetingPoints != null && widget.meetingPoints!.isNotEmpty)
+                        MarkerLayer(
+                          markers: widget.meetingPoints!
+                              .map((p) => Marker(
+                                    point: p,
+                                    width: 48,
+                                    height: 48,
+                                    child: Column(
+                                      children: [
+                                        Container(
+                                          decoration: BoxDecoration(
+                                            color: Colors.pink,
+                                            shape: BoxShape.circle,
+                                            boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                                          ),
+                                          padding: const EdgeInsets.all(6),
+                                          child: const Icon(Icons.place, color: Colors.white, size: 18),
+                                        ),
+                                      ],
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
 
                       // live vehicle markers: prefer `livePositions` (multiple),
                       // otherwise check `livePositionNotifier`, finally `livePosition`.
