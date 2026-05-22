@@ -136,8 +136,12 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         lng: stationLoc.longitude,
       );
 
-      // Call generateFullRoutingData
-      final result = await generateFullRoutingData(passengers, station);
+      // Call generateFullRoutingData with explicit start location
+      final startLocation = _driverLocations[_selectedDriverId!];
+      if (startLocation == null) {
+        throw Exception('Sürücü konumu alınamadı');
+      }
+      final result = await generateFullRoutingData(passengers, startLocation, station);
 
       // Save results to state
       setState(() {

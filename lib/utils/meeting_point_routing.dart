@@ -131,32 +131,28 @@ List<List<LatLng>> generateWalkingLines(List<MeetingPoint> meetingPoints) {
 }
 
 /// Placeholder for OSRM Trip optimization.
-/// This simulates a TSP-style optimized shuttle route ending at the final station.
+/// This simulates a TSP-style optimized shuttle route from the start location,
+/// through the clustered meeting points, and ending at the final station.
 Future<List<LatLng>> calculateOptimizedTrip(
   List<MeetingPoint> points,
+  LatLng start,
   Station finalStation,
 ) async {
   await Future.delayed(const Duration(milliseconds: 100));
 
-  if (points.isEmpty) {
-    return [finalStation.position];
-  }
-
+  final route = <LatLng>[start];
+  var current = start;
   final remaining = List<MeetingPoint>.from(points);
-  final route = <LatLng>[];
-
-  // Start from the first meeting point and then greedily visit the nearest remaining one.
-  var current = remaining.removeAt(0);
-  route.add(current.position);
 
   while (remaining.isNotEmpty) {
     remaining.sort((a, b) {
-      final da = haversineDistanceMeters(current.position, a.position);
-      final db = haversineDistanceMeters(current.position, b.position);
+      final da = haversineDistanceMeters(current, a.position);
+      final db = haversineDistanceMeters(current, b.position);
       return da.compareTo(db);
     });
-    current = remaining.removeAt(0);
-    route.add(current.position);
+    final next = remaining.removeAt(0);
+    route.add(next.position);
+    current = next.position;
   }
 
   route.add(finalStation.position);
@@ -173,6 +169,7 @@ Future<List<LatLng>> calculateOptimizedTrip(
 /// 5. Return optimized shuttle route including the final station.
 Future<Map<String, dynamic>> generateFullRoutingData(
   List<Passenger> passengers,
+  LatLng start,
   Station destination, {
   double maxWalkDistance = 150.0,
 }) async {
@@ -202,15 +199,17 @@ Future<Map<String, dynamic>> generateFullRoutingData(
 
   final walkingLines = generateWalkingLines(snappedMeetingPoints);
   final optimizedTripRoute =
-      await calculateOptimizedTrip(snappedMeetingPoints, destination);
+      await calculateOptimizedTrip(snappedMeetingPoints, start, destination);
 
   // --- OSRM Route API integration ---
   // After we have the ordered sparse itinerary (Start -> medoids -> End)
   // request the OSRM Route API to receive a dense geometry that follows the road network.
   List<LatLng> denseRoute = List<LatLng>.from(optimizedTripRoute);
   try {
-    // Build coordinate string in OSRM format: lon,lat;lon,lat;...
-    final coords = optimizedTripRoute.map((p) => '${p.longitude},${p.latitude}').join(';');
+    // Strictly enforce route order: start, meeting points, destination.
+    final coords = optimizedTripRoute
+        .map((p) => '${p.longitude},${p.latitude}')
+        .join(';');
     final url = Uri.parse('http://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
 
     final resp = await http.get(url).timeout(const Duration(seconds: 8));
