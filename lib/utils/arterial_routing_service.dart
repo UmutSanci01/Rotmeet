@@ -73,21 +73,88 @@ class ArterialRoutingService {
 
   ArterialRoutingService([http.Client? client]) : _httpClient = client ?? http.Client();
 
+  /// Phase 0: Find a small number of passenger macro-centers so the arterial route
+  /// can bend toward the general passenger neighborhoods.
+  List<LatLng> calculateMacroCenters(List<Passenger> passengers, {int maxCenters = 4}) {
+    if (passengers.isEmpty) return [];
+
+    final points = passengers.map((p) => LatLng(p.lat, p.lng)).toList();
+    final int k = math.min(maxCenters, math.max(1, (passengers.length / 6).ceil()));
+    if (k == 1) {
+      final double avgLat = points.map((p) => p.latitude).reduce((a, b) => a + b) / points.length;
+      final double avgLng = points.map((p) => p.longitude).reduce((a, b) => a + b) / points.length;
+      return [LatLng(avgLat, avgLng)];
+    }
+
+    final centroids = <LatLng>[];
+    final sorted = List<LatLng>.from(points)
+      ..sort((a, b) {
+        final latCompare = a.latitude.compareTo(b.latitude);
+        return latCompare != 0 ? latCompare : a.longitude.compareTo(b.longitude);
+      });
+
+    for (int i = 0; i < k; i++) {
+      final index = ((points.length - 1) * i / (k - 1)).round();
+      centroids.add(sorted[index]);
+    }
+
+    for (int iter = 0; iter < 5; iter++) {
+      final clusters = List<List<LatLng>>.generate(k, (_) => []);
+      for (final point in points) {
+        int bestIndex = 0;
+        double bestDist = double.infinity;
+        for (int i = 0; i < k; i++) {
+          final dLat = point.latitude - centroids[i].latitude;
+          final dLng = point.longitude - centroids[i].longitude;
+          final dist = dLat * dLat + dLng * dLng;
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIndex = i;
+          }
+        }
+        clusters[bestIndex].add(point);
+      }
+
+      bool didMove = false;
+      for (int i = 0; i < k; i++) {
+        if (clusters[i].isEmpty) continue;
+        final double avgLat = clusters[i].map((p) => p.latitude).reduce((a, b) => a + b) / clusters[i].length;
+        final double avgLng = clusters[i].map((p) => p.longitude).reduce((a, b) => a + b) / clusters[i].length;
+        final centroid = LatLng(avgLat, avgLng);
+        if (centroid.latitude != centroids[i].latitude || centroid.longitude != centroids[i].longitude) {
+          centroids[i] = centroid;
+          didMove = true;
+        }
+      }
+
+      if (!didMove) break;
+    }
+
+    // Order macro-centers along the strongest spatial axis so OSRM visits them in a consistent sequence.
+    final latMin = points.map((p) => p.latitude).reduce(math.min);
+    final latMax = points.map((p) => p.latitude).reduce(math.max);
+    final lngMin = points.map((p) => p.longitude).reduce(math.min);
+    final lngMax = points.map((p) => p.longitude).reduce(math.max);
+    if ((lngMax - lngMin) > (latMax - latMin)) {
+      centroids.sort((a, b) => a.longitude.compareTo(b.longitude));
+    } else {
+      centroids.sort((a, b) => a.latitude.compareTo(b.latitude));
+    }
+    return centroids;
+  }
+
   /// Phase 1: Fetch dense baseline route between start and destination using OSRM public API.
   ///
-  /// - `start` and `destination` are `LatLng` points.
-  /// - Returns a dense polyline as `List<LatLng>` decoded from OSRM `geometry` (polyline encoding).
-  /// - Throws on non-200 or malformed responses.
-  Future<List<LatLng>> fetchBaselineRoute(LatLng start, LatLng destination,
+  /// - `viaPoints` are optional macro-centers that bend the baseline arterial path toward
+  ///   passenger neighborhoods.
+  Future<List<LatLng>> fetchBaselineRoute(
+      LatLng start, LatLng destination, List<LatLng> viaPoints,
       {Duration timeout = const Duration(seconds: 8)}) async {
-    final lon1 = start.longitude;
-    final lat1 = start.latitude;
-    final lon2 = destination.longitude;
-    final lat2 = destination.latitude;
+    final routePoints = <LatLng>[start, ...viaPoints, destination];
+    final path = routePoints.map((pt) => '${pt.longitude},${pt.latitude}').join(';');
 
-    // Request overview=full to obtain dense geometry. Use geometries=geojson to parse explicit coordinate arrays.
     final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/$lon1,$lat1;$lon2,$lat2?overview=full&geometries=geojson');
+        'https://router.project-osrm.org/route/v1/driving/$path?overview=full&geometries=geojson');
 
     try {
       final resp = await _httpClient.get(url).timeout(timeout);

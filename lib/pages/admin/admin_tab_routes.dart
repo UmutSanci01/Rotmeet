@@ -143,7 +143,20 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         throw Exception('Sürücü konumu alınamadı');
       }
 
-      final baselineRoute = await _arterialRoutingService.fetchBaselineRoute(startLocation, destination);
+      final macroCenters = _arterialRoutingService.calculateMacroCenters(passengers);
+      if (macroCenters.isNotEmpty) {
+        final deltaLat = destination.latitude - startLocation.latitude;
+        final deltaLng = destination.longitude - startLocation.longitude;
+        macroCenters.sort((a, b) {
+          final aKey = (a.latitude - startLocation.latitude) * deltaLat +
+              (a.longitude - startLocation.longitude) * deltaLng;
+          final bKey = (b.latitude - startLocation.latitude) * deltaLat +
+              (b.longitude - startLocation.longitude) * deltaLng;
+          return aKey.compareTo(bKey);
+        });
+      }
+
+      final baselineRoute = await _arterialRoutingService.fetchBaselineRoute(startLocation, destination, macroCenters);
       if (baselineRoute.isEmpty) {
         setState(() => _calculating = false);
         ScaffoldMessenger.of(context).showSnackBar(
