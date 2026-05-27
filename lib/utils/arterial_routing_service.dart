@@ -74,8 +74,15 @@ class ArterialRoutingService {
   ArterialRoutingService([http.Client? client]) : _httpClient = client ?? http.Client();
 
   /// Phase 0: Find a small number of passenger macro-centers so the arterial route
-  /// can bend toward the general passenger neighborhoods.
-  List<LatLng> calculateMacroCenters(List<Passenger> passengers, {int maxCenters = 4}) {
+  /// can bend toward the general passenger neighborhoods. Centers are pulled elastically
+  /// towards the baseline route if they drift too far (Distance-Capped Elastic Gravity).
+  List<LatLng> calculateMacroCenters(
+    List<Passenger> passengers,
+    LatLng start,
+    LatLng dest, {
+    int maxCenters = 4,
+    double maxPullMeters = 200.0,
+  }) {
     if (passengers.isEmpty) return [];
 
     final points = passengers.map((p) => LatLng(p.lat, p.lng)).toList();
@@ -83,7 +90,17 @@ class ArterialRoutingService {
     if (k == 1) {
       final double avgLat = points.map((p) => p.latitude).reduce((a, b) => a + b) / points.length;
       final double avgLng = points.map((p) => p.longitude).reduce((a, b) => a + b) / points.length;
-      return [LatLng(avgLat, avgLng)];
+      final centroid = LatLng(avgLat, avgLng);
+      // Apply elastic gravity to single centroid
+      final projection = _projectPointOntoLine(centroid, start, dest);
+      final distToLine = _haversineDistanceMeters(centroid, projection);
+      if (distToLine > 0.0) {
+        final pullRatio = (distToLine < maxPullMeters) ? 0.5 : (maxPullMeters / distToLine);
+        final newLat = centroid.latitude * (1 - pullRatio) + projection.latitude * pullRatio;
+        final newLng = centroid.longitude * (1 - pullRatio) + projection.longitude * pullRatio;
+        return [LatLng(newLat, newLng)];
+      }
+      return [centroid];
     }
 
     final centroids = <LatLng>[];
@@ -128,6 +145,20 @@ class ArterialRoutingService {
       }
 
       if (!didMove) break;
+    }
+
+    // Apply elastic gravity: pull each centroid towards the baseline arterial route (start->dest)
+    for (int i = 0; i < centroids.length; i++) {
+      final centroid = centroids[i];
+      final projection = _projectPointOntoLine(centroid, start, dest);
+      final distToLine = _haversineDistanceMeters(centroid, projection);
+
+      if (distToLine > 0.0) {
+        final pullRatio = (distToLine < maxPullMeters) ? 0.5 : (maxPullMeters / distToLine);
+        final newLat = centroid.latitude * (1 - pullRatio) + projection.latitude * pullRatio;
+        final newLng = centroid.longitude * (1 - pullRatio) + projection.longitude * pullRatio;
+        centroids[i] = LatLng(newLat, newLng);
+      }
     }
 
     // Order macro-centers along the strongest spatial axis so OSRM visits them in a consistent sequence.
@@ -369,7 +400,7 @@ class ArterialRoutingService {
   /// (interpolating within the corresponding segment using great-circle destination).
   List<MeetingPoint> clusterProjectedPoints(
       List<ProjectedPoint> projections, List<LatLng> baselineRoute,
-      {double maxStopDistanceMeters = 100.0}) {
+      {double maxStopDistanceMeters = 30.0}) {
     if (projections.isEmpty) return [];
     if (baselineRoute.length < 2) {
       // If route is degenerate, place meeting points at projection coordinates directly
@@ -447,6 +478,52 @@ class ArterialRoutingService {
     return meetingPoints;
   }
 
+  /// Split the baseline route into segments, one for each stop.
+  /// This function finds the closest baseline coordinate to each meeting point, sorts these
+  /// indices, and returns a list of route sub-segments (Start->Stop1, Stop1->Stop2, etc.).
+  List<List<LatLng>> splitRouteByStops(
+      List<LatLng> baselineRoute, List<MeetingPoint> stops) {
+    if (baselineRoute.isEmpty) return [];
+    if (stops.isEmpty) return [baselineRoute];
+
+    // Find closest coordinate index in baselineRoute for each stop
+    final indices = <int>[];
+    for (final stop in stops) {
+      int closestIdx = 0;
+      double closestDist = double.infinity;
+      for (int i = 0; i < baselineRoute.length; i++) {
+        final d = _haversineDistanceMeters(baselineRoute[i], stop.location);
+        if (d < closestDist) {
+          closestDist = d;
+          closestIdx = i;
+        }
+      }
+      indices.add(closestIdx);
+    }
+
+    // Sort indices and deduplicate
+    indices.sort();
+    final uniqueIndices = <int>[0];
+    for (final idx in indices) {
+      if (idx != uniqueIndices.last && idx > 0 && idx < baselineRoute.length) {
+        uniqueIndices.add(idx);
+      }
+    }
+    if (uniqueIndices.last != baselineRoute.length - 1) {
+      uniqueIndices.add(baselineRoute.length - 1);
+    }
+
+    // Split route into segments
+    final segments = <List<LatLng>>[];
+    for (int i = 0; i < uniqueIndices.length - 1; i++) {
+      final start = uniqueIndices[i];
+      final end = uniqueIndices[i + 1];
+      segments.add(baselineRoute.sublist(start, end + 1));
+    }
+
+    return segments.isNotEmpty ? segments : [baselineRoute];
+  }
+
   // ----------------------- Helper functions -----------------------
 
   /// Haversine great-circle distance in meters between p1 and p2
@@ -493,6 +570,29 @@ class ArterialRoutingService {
             math.cos(angularDist) - math.sin(lat1) * math.sin(lat2));
 
     return LatLng(_rad2deg(lat2), _rad2deg(lon2));
+  }
+
+  /// Project a point onto a great-circle line segment defined by lineStart and lineEnd.
+  /// Returns the closest point on the segment (clamped to endpoints).
+  LatLng _projectPointOntoLine(LatLng point, LatLng lineStart, LatLng lineEnd) {
+    final distAB = _haversineDistanceMeters(lineStart, lineEnd);
+    if (distAB == 0.0) return lineStart;
+
+    final distAP = _haversineDistanceMeters(lineStart, point);
+    if (distAP == 0.0) return lineStart;
+
+    final bearingAB = _bearingRad(lineStart, lineEnd);
+    final bearingAP = _bearingRad(lineStart, point);
+
+    final delta13 = distAP / R;
+    final crossTrack = math.asin(math.sin(delta13) * math.sin(bearingAP - bearingAB));
+
+    if (math.cos(crossTrack).abs() < 1e-9) return lineStart;
+
+    final alongTrack = math.acos(math.cos(delta13) / math.cos(crossTrack)) * R;
+    final clampedAlong = alongTrack.clamp(0.0, distAB);
+
+    return _destinationPoint(lineStart, bearingAB, clampedAlong);
   }
 
   double _deg2rad(double deg) => deg * (math.pi / 180.0);

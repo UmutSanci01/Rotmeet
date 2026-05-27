@@ -55,7 +55,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   final ArterialRoutingService _arterialRoutingService = ArterialRoutingService();
   List<MeetingPoint> _meetingPoints = [];
   List<List<LatLng>> _walkingLines = [];
-  List<LatLng> _optimizedTripRoute = [];
+  List<List<LatLng>> _routeSegments = [];
 
   @override
   void initState() {
@@ -87,10 +87,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
      // 1. Update markers (stops)
      widget.mapController.setMarkers?.call(points);
      
-     // 2. Update Polyline
+     // 2. Update Polyline segments (multi-colored)
      // If we are editing and have a stored route, show it. 
-     // Otherwise show nothing (until calculated).
-     widget.mapController.setPolyline?.call(_editingRoutePolyline.isNotEmpty ? _editingRoutePolyline : _optimizedTripRoute);
+     // Otherwise show the calculated segments.
+     widget.mapController.setRouteSegments?.call(_editingRoutePolyline.isNotEmpty ? [_editingRoutePolyline] : _routeSegments);
      
      // 3. Clear tap handler (Routes tab doesn't use map tap currently)
      widget.mapController.setOnTap?.call((_) {});
@@ -143,7 +143,11 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         throw Exception('Sürücü konumu alınamadı');
       }
 
-      final macroCenters = _arterialRoutingService.calculateMacroCenters(passengers);
+      final macroCenters = _arterialRoutingService.calculateMacroCenters(
+        passengers,
+        startLocation,
+        destination,
+      );
       if (macroCenters.isNotEmpty) {
         final deltaLat = destination.latitude - startLocation.latitude;
         final deltaLng = destination.longitude - startLocation.longitude;
@@ -179,16 +183,19 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         }
       }
 
+      // Split baseline route into colored segments for visualization
+      final routeSegments = _arterialRoutingService.splitRouteByStops(baselineRoute, meetingPoints);
+
       setState(() {
         _meetingPoints = meetingPoints;
         _walkingLines = walkingLines;
-        _optimizedTripRoute = baselineRoute;
+        _routeSegments = routeSegments;
         _calculating = false;
       });
 
       widget.mapController.setMeetingPoints?.call(meetingPoints.map((m) => m.location).toList());
       widget.mapController.setWalkingLines?.call(walkingLines);
-      widget.mapController.setPolyline?.call(baselineRoute);
+      widget.mapController.setRouteSegments?.call(routeSegments);
 
       if (meetingPoints.isNotEmpty) {
         widget.mapController.fitBounds?.call(meetingPoints.map((m) => m.location).toList());

@@ -43,6 +43,7 @@ class SharedMap extends StatefulWidget {
     this.hideMapTiles = false,
     this.pointLabels,
     this.meetingPoints,
+    this.routeSegments,
     this.walkingLines,
     this.markerBuilder,
     this.autoCenter = true,
@@ -60,6 +61,8 @@ class SharedMap extends StatefulWidget {
   final List<String>? pointLabels;
   /// Arterial meeting points (corridor stop locations) placed directly on the main route.
   final List<LatLng>? meetingPoints;
+  /// Route segments with alternating colors for visualization between stops.
+  final List<List<LatLng>>? routeSegments;
   /// Walking corridors from passenger origin to the arterial meeting point.
   final List<List<LatLng>>? walkingLines;
   /// Custom builder for markers. If provided, overrides default marker rendering.
@@ -343,9 +346,19 @@ class SharedMapState extends State<SharedMap> {
                                   ))
                               .toList(),
                         ),
-                      // If we've fetched a road-following route, draw it. Otherwise
-                      // draw a straight polyline between the points (useful in edit mode).
-                      if (_routePolylines.isNotEmpty)
+                      // If we've fetched a road-following route with segments, draw them with alternating colors.
+                      if (widget.routeSegments != null && widget.routeSegments!.isNotEmpty)
+                        PolylineLayer(
+                          polylines: [
+                            for (int i = 0; i < widget.routeSegments!.length; i++)
+                              Polyline(
+                                points: widget.routeSegments![i],
+                                color: legColors[i % legColors.length],
+                                strokeWidth: 4.0,
+                              ),
+                          ],
+                        )
+                      else if (_routePolylines.isNotEmpty)
                         PolylineLayer(
                           polylines: _routePolylines,
                         )

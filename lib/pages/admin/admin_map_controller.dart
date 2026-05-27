@@ -3,6 +3,7 @@ import 'package:latlong2/latlong.dart';
 class AdminMapController {
   Function(List<LatLng> markers)? setMarkers;
   Function(List<LatLng> polyline)? setPolyline;
+  Function(List<List<LatLng>> routeSegments)? setRouteSegments;
   // Meeting point specific setter (pink markers)
   Function(List<LatLng> meetingPoints)? setMeetingPoints;
   // Walking lines between passengers and meeting points

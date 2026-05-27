@@ -26,6 +26,7 @@ class _AdminPageState extends State<AdminPage>
   // Map State
   List<LatLng> _markers = [];
   List<LatLng> _polyline = [];
+  List<List<LatLng>> _routeSegments = [];
   List<String> _pointLabels = [];
   // Meeting points and walking lines (rendered separately)
   List<LatLng> _meetingPointMarkers = [];
@@ -47,6 +48,9 @@ class _AdminPageState extends State<AdminPage>
     };
     _mapParamsController.setPolyline = (polyline) {
       if (mounted) setState(() => _polyline = polyline);
+    };
+    _mapParamsController.setRouteSegments = (segments) {
+      if (mounted) setState(() => _routeSegments = segments);
     };
     _mapParamsController.setMeetingPoints = (meetingPoints) {
       if (mounted) setState(() => _meetingPointMarkers = meetingPoints);
@@ -125,6 +129,7 @@ class _AdminPageState extends State<AdminPage>
               showControls: false,
               initialPoints: _markers,
               initialPolylinePoints: _polyline,
+              routeSegments: _routeSegments,
               meetingPoints: _meetingPointMarkers,
               walkingLines: _walkingLines,
               pointLabels: _pointLabels,
