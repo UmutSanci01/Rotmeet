@@ -1,3 +1,5 @@
+// ignore_for_file: use_build_context_synchronously, body_might_complete_normally_catch_error
+
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,8 +9,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 import 'login_page.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 import '../services/route_session_service.dart';
 import '../services/driver_notification_service.dart';
 
@@ -55,8 +55,6 @@ class _DriverPageState extends State<DriverPage> {
   final Set<String> _notifiedStopPassengerIds = <String>{};
   bool _isArrivalCheckRunning = false;
   static const double _arrivalRadiusMeters = 100;
-  String? _currentRouteOwnerId;
-  List<String> _currentRouteUserIds = [];
 
   @override
   void dispose() {
@@ -120,7 +118,7 @@ class _DriverPageState extends State<DriverPage> {
           .get();
 
       if (driverDoc.exists) {
-        final data = driverDoc.data() as Map<String, dynamic>?;
+        final data = driverDoc.data();
         if (mounted) {
           setState(() {
             _currentDriverName = data?['name'] ?? 'Şoför';
@@ -154,7 +152,7 @@ class _DriverPageState extends State<DriverPage> {
     }
 
     // ⚠️ Uyarı: Points boş ise
-    if (points == null || (points as List).isEmpty) {
+    if (points == null || (points).isEmpty) {
       // points missing - fallback will be used
     }
 
@@ -292,11 +290,9 @@ class _DriverPageState extends State<DriverPage> {
       
       if (routeDoc.exists) {
         
-        final data = routeDoc.data() as Map<String, dynamic>?;
+        routeDoc.data();
         
         setState(() {
-          _currentRouteOwnerId = data?['owner_id'];
-          _currentRouteUserIds = List<String>.from(data?['user_ids'] ?? []);
         });
       } else {
         debugPrint('[DriverPage] ❌ Rota bulunamadı (dokument yok): $routeId');
@@ -703,31 +699,6 @@ class _DriverPageState extends State<DriverPage> {
     }
   }
 
-  Future<void> _showFinishRouteDialog() async {
-    if (!mounted) return;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rota Tamamlandı'),
-        content: const Text('Rota tamamlandı olarak işaretlensin mi?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Hayır'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Evet, Tamamla'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      await _completeRoute();
-    }
-  }
 
   Future<void> _completeRoute() async {
     if (_selectedRouteId == null) return;
@@ -761,7 +732,7 @@ class _DriverPageState extends State<DriverPage> {
           final points = data?['points'] as List? ?? [];
           if (points.isNotEmpty) {
             // Noktaları olduğu gibi kaydet
-            calculatedPoints = (points as List)
+            calculatedPoints = (points)
                 .whereType<Map<String, dynamic>>()
                 .toList();
             // original points used
@@ -962,7 +933,7 @@ class _DriverPageState extends State<DriverPage> {
 
                     return ValueListenableBuilder<LatLng?>(
                       valueListenable: _liveVehiclePos,
-                      builder: (_, currentPos, __) {
+                      builder: (_, currentPos, _) {
                         return Stack(
                           children: [
                             SharedMap(
@@ -1252,11 +1223,10 @@ class _DriverPageState extends State<DriverPage> {
                                     'İsimsiz Rota';
                                 final stopsList =
                                     routeData['stops'] as List? ?? [];
-                                final stops = stopsList.length;
                                 final isSelected = _selectedRouteId == routeId;
 
                                 // Get passengers from stops
-                                final passengerStops = (stopsList as List)
+                                final passengerStops = (stopsList)
                                     .whereType<Map<String, dynamic>>()
                                     .where(
                                       (s) => s['id'] != null && s['id'] != _uid,
@@ -1352,8 +1322,9 @@ class _DriverPageState extends State<DriverPage> {
                                                     stop['id'] as String?;
                                                 // final passengerName = stop['name'] ?? 'Yolcu';
 
-                                                if (passengerId == null)
+                                                if (passengerId == null) {
                                                   return const SizedBox.shrink();
+                                                }
 
                                                 return FutureBuilder<
                                                   DocumentSnapshot
@@ -1504,7 +1475,7 @@ class _DriverPageState extends State<DriverPage> {
                                                     );
                                                   },
                                                 );
-                                              }).toList(),
+                                              }),
                                             ],
                                           ),
                                         ),
@@ -1527,19 +1498,6 @@ class _DriverPageState extends State<DriverPage> {
     );
   }
 
-  /// Build a stream that combines routes where:
-  /// 1. driver_id == uid (driver is assigned to the route)
-  /// 2. OR the route ID is in user's routeIds array (route is assigned to user)
-  Stream<QuerySnapshot> _buildRoutesStream(
-    String uid,
-    List<dynamic>? routeIds,
-  ) {
-    // Query routes where the driver is assigned.
-    return FirebaseFirestore.instance
-        .collection('routes')
-        .where('driver_id', isEqualTo: uid)
-        .snapshots();
-  }
 }
 
 class _PassengerStopInfo {

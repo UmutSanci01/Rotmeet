@@ -1,3 +1,5 @@
+// ignore_for_file: use_build_context_synchronously
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -37,14 +39,14 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   List<LatLng> _editingRoutePolyline = []; // To restore polyline on map when editing
 
   // Data caches (id -> name/location)
-  Map<String, String> _driverNames = {};
-  Map<String, LatLng> _driverLocations = {};
+  final Map<String, String> _driverNames = {};
+  final Map<String, LatLng> _driverLocations = {};
 
-  Map<String, String> _userNames = {};
-  Map<String, LatLng> _userLocations = {};
+  final Map<String, String> _userNames = {};
+  final Map<String, LatLng> _userLocations = {};
 
-  Map<String, String> _stationNames = {};
-  Map<String, LatLng> _stationLocations = {};
+  final Map<String, String> _stationNames = {};
+  final Map<String, LatLng> _stationLocations = {};
 
   bool _loading = true;
   bool _calculating = false;

@@ -1,4 +1,6 @@
 // meeting_page.dart
+// ignore_for_file: use_build_context_synchronously, unused_local_variable
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -6,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 
 class MeetingPage extends StatefulWidget {
-  const MeetingPage({Key? key}) : super(key: key);
+  const MeetingPage({super.key});
   @override
   State<MeetingPage> createState() => _MeetingPageState();
 }

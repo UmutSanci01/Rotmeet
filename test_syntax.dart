@@ -1,4 +1,5 @@
-import 'lib/models/driver_notification.dart';
+// ignore_for_file: avoid_print
+
 import 'lib/services/driver_notification_service.dart';
 
 void main() {
