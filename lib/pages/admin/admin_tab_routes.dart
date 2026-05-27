@@ -6,7 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'admin_map_controller.dart';
-import '../../utils/meeting_point_routing.dart';
+import '../../utils/arterial_routing_service.dart';
 
 class AdminTabRoutes extends StatefulWidget {
   final AdminMapController mapController;
@@ -52,6 +52,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   bool _calculating = false;
 
   // Routing results
+  final ArterialRoutingService _arterialRoutingService = ArterialRoutingService();
   List<MeetingPoint> _meetingPoints = [];
   List<List<LatLng>> _walkingLines = [];
   List<LatLng> _optimizedTripRoute = [];
@@ -89,7 +90,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
      // 2. Update Polyline
      // If we are editing and have a stored route, show it. 
      // Otherwise show nothing (until calculated).
-     widget.mapController.setPolyline?.call(_editingRoutePolyline);
+     widget.mapController.setPolyline?.call(_editingRoutePolyline.isNotEmpty ? _editingRoutePolyline : _optimizedTripRoute);
      
      // 3. Clear tap handler (Routes tab doesn't use map tap currently)
      widget.mapController.setOnTap?.call((_) {});
@@ -97,8 +98,12 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
      widget.mapController.setAutoCalculateRoute?.call(_editingRouteId == null); // Routes needs calculation
      widget.mapController.setPointLabels?.call([]); // Pass empty list to allow dynamic labels or no labels
      widget.mapController.setOnMarkerTap?.call((i,p){});
+     widget.mapController.setMeetingPoints?.call(_meetingPoints.map((m) => m.location).toList());
+     widget.mapController.setWalkingLines?.call(_walkingLines);
 
-    if (points.isNotEmpty) {
+    if (_meetingPoints.isNotEmpty) {
+      widget.mapController.fitBounds?.call(_meetingPoints.map((m) => m.location).toList());
+    } else if (points.isNotEmpty) {
       widget.mapController.fitBounds?.call(points);
     }
   }
@@ -127,41 +132,53 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         }
       }
 
-      // Convert selected station to Station
       final stationLoc = _stationLocations[_selectedStationId];
       if (stationLoc == null) {
         throw Exception("İstasyon konumu bulunamadı");
       }
-      final station = Station(
-        id: _selectedStationId!,
-        lat: stationLoc.latitude,
-        lng: stationLoc.longitude,
-      );
+      final destination = LatLng(stationLoc.latitude, stationLoc.longitude);
 
-      // Call generateFullRoutingData with explicit start location
       final startLocation = _driverLocations[_selectedDriverId!];
       if (startLocation == null) {
         throw Exception('Sürücü konumu alınamadı');
       }
-      final result = await generateFullRoutingData(passengers, startLocation, station);
 
-      // Save results to state
+      final baselineRoute = await _arterialRoutingService.fetchBaselineRoute(startLocation, destination);
+      if (baselineRoute.isEmpty) {
+        setState(() => _calculating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Main artery routing failed. OSRM Demo server might be busy. Please try again in 10 seconds.'),
+          ),
+        );
+        return;
+      }
+      final projectedPoints = _arterialRoutingService.projectPassengersToRoute(passengers, baselineRoute);
+      final meetingPoints = _arterialRoutingService.clusterProjectedPoints(projectedPoints, baselineRoute);
+
+      final walkingLines = <List<LatLng>>[];
+      for (final meetingPoint in meetingPoints) {
+        for (final passengerId in meetingPoint.passengerIds) {
+          final passengerLoc = _userLocations[passengerId];
+          if (passengerLoc != null) {
+            walkingLines.add([passengerLoc, meetingPoint.location]);
+          }
+        }
+      }
+
       setState(() {
-        _meetingPoints = result['meetingPoints'] as List<MeetingPoint>;
-        _walkingLines = result['walkingLines'] as List<List<LatLng>>;
-        // _optimizedTripRoute now contains the DENSE road-following geometry
-        // returned by the OSRM Route API (not just the sparse medoid waypoints).
-        _optimizedTripRoute = result['optimizedTripRoute'] as List<LatLng>;
+        _meetingPoints = meetingPoints;
+        _walkingLines = walkingLines;
+        _optimizedTripRoute = baselineRoute;
         _calculating = false;
       });
 
-      // Update map controller: send meeting points (pink markers), walking lines, and dense route polyline
-      widget.mapController.setMeetingPoints?.call(_meetingPoints.map((m) => m.position).toList());
-      widget.mapController.setWalkingLines?.call(_walkingLines);
-      widget.mapController.setPolyline?.call(_optimizedTripRoute);
+      widget.mapController.setMeetingPoints?.call(meetingPoints.map((m) => m.location).toList());
+      widget.mapController.setWalkingLines?.call(walkingLines);
+      widget.mapController.setPolyline?.call(baselineRoute);
 
-      if (_meetingPoints.isNotEmpty) {
-        widget.mapController.fitBounds?.call(_meetingPoints.map((m) => m.position).toList());
+      if (meetingPoints.isNotEmpty) {
+        widget.mapController.fitBounds?.call(meetingPoints.map((m) => m.location).toList());
       }
 
     } catch (e) {

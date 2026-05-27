@@ -11,6 +11,7 @@ import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_ti
 // import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
 /// Ortak harita bileşeni. flutter_map + OpenStreetMap kullanıyor.
+/// Bu widget, hem düzenleme modu hem de koridor merkezli rota gösterimi için kullanılabilir.
 /// Editable: true -> harita etkileşimli (sürükleme, zoom)
 /// Editable: false -> sadece görüntüleme modu
 class SharedMap extends StatefulWidget {
@@ -57,7 +58,9 @@ class SharedMap extends StatefulWidget {
 
   final bool hideMapTiles;
   final List<String>? pointLabels;
+  /// Arterial meeting points (corridor stop locations) placed directly on the main route.
   final List<LatLng>? meetingPoints;
+  /// Walking corridors from passenger origin to the arterial meeting point.
   final List<List<LatLng>>? walkingLines;
   /// Custom builder for markers. If provided, overrides default marker rendering.
   /// Returns the widget to be displayed inside the Marker.
@@ -75,7 +78,7 @@ class SharedMap extends StatefulWidget {
 class SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
-  List<Polyline> _routePolylines = []; // Multi-colored polylines for legs
+  List<Polyline> _routePolylines = []; // Corridor-centric route polylines for road-following baseline geometry
 
   List<Color> legColors = [Colors.blue, Colors.red, Colors.green, Colors.orange, Colors.purple, Colors.teal, Colors.pink];
 
@@ -196,8 +199,9 @@ class SharedMapState extends State<SharedMap> {
       // Create radiuses parameter: 50 metres for each point to allow snapping to nearby roads
       final radiuses = List.filled(_points.length, 50).join(';');
       
-      // Use /trip endpoint for TSP (Traveling Salesman Problem) optimization
-      // source=first&destination=last locks the start and end points
+      // Use OSRM /trip as a legacy route builder for interactive edit mode.
+      // In corridor-centric flow, the arterial baseline route is supplied externally
+      // by the service layer and does not rely on this internal helper.
       final url = Uri.parse(
         'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last&roundtrip=false&steps=true',
       );
@@ -325,9 +329,10 @@ class SharedMapState extends State<SharedMap> {
                         TileLayer(
                           tileProvider: CancellableNetworkTileProvider(),
                           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'com.example.rotmeet',
+                          userAgentPackageName: 'dev.rotmeet.admin.app',
                         ),
-                      // Walking lines: thin, distinct color under the main route
+                      // Passenger walk corridors to arterial meeting points.
+                      // Draw these as thin, distinct polylines below the corridor-centric route.
                       if (widget.walkingLines != null && widget.walkingLines!.isNotEmpty)
                         PolylineLayer(
                           polylines: widget.walkingLines!
@@ -415,7 +420,7 @@ class SharedMapState extends State<SharedMap> {
                                                           ? 'Başlangıç'
                                                           : (i == _points.length - 1
                                                               ? 'Bitiş'
-                                                              : '${i}'))), 
+                                                              : '$i'))), 
                                               style: const TextStyle(
                                                 color: Colors.white,
                                                 fontSize: 10,
@@ -449,7 +454,7 @@ class SharedMapState extends State<SharedMap> {
                         ],
                       ),
 
-                      // Meeting points (pink) rendered above stop markers so they are prominent
+                      // Arterial meeting points (pink) rendered above base stop markers for visibility
                       if (widget.meetingPoints != null && widget.meetingPoints!.isNotEmpty)
                         MarkerLayer(
                           markers: widget.meetingPoints!

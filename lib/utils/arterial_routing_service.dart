@@ -85,26 +85,50 @@ class ArterialRoutingService {
     final lon2 = destination.longitude;
     final lat2 = destination.latitude;
 
-    // Request overview=full to obtain dense geometry. Use geometries=polyline (precision 5).
+    // Request overview=full to obtain dense geometry. Use geometries=geojson to parse explicit coordinate arrays.
     final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/$lon1,$lat1;$lon2,$lat2?overview=full&geometries=polyline');
+        'https://router.project-osrm.org/route/v1/driving/$lon1,$lat1;$lon2,$lat2?overview=full&geometries=geojson');
 
-    final resp = await _httpClient.get(url).timeout(timeout);
-    if (resp.statusCode != 200) {
-      throw Exception('OSRM route request failed: ${resp.statusCode} ${resp.reasonPhrase}');
+    try {
+      final resp = await _httpClient.get(url).timeout(timeout);
+      if (resp.statusCode != 200) {
+        throw Exception('OSRM route request failed: ${resp.statusCode} ${resp.reasonPhrase}');
+      }
+
+      final Map<String, dynamic> body = jsonDecode(resp.body);
+      if (body['code'] != 'Ok') {
+        throw Exception('OSRM returned code: ${body['code']}');
+      }
+      if (body['routes'] == null || (body['routes'] as List).isEmpty) {
+        throw Exception('OSRM returned no routes');
+      }
+
+      final route = body['routes'][0] as Map<String, dynamic>?;
+      final geometry = route?['geometry'] as Map<String, dynamic>?;
+      if (geometry == null || geometry['coordinates'] == null) {
+        throw Exception('OSRM response missing geometry coordinates');
+      }
+
+      final coords = geometry['coordinates'] as List<dynamic>;
+      final decoded = <LatLng>[];
+      for (final coord in coords) {
+        if (coord is List && coord.length >= 2) {
+          final lon = (coord[0] as num).toDouble();
+          final lat = (coord[1] as num).toDouble();
+          decoded.add(LatLng(lat, lon));
+        }
+      }
+
+      if (decoded.isEmpty) {
+        throw Exception('OSRM response contained no valid route coordinates');
+      }
+
+      return decoded;
+    } catch (_) {
+      // In case of network failures, malformed OSRM response, rate limiting, or parsing errors,
+      // return an empty baseline route instead of a sparse fallback line.
+      return [];
     }
-
-    final Map<String, dynamic> body = jsonDecode(resp.body);
-    if (body['routes'] == null || (body['routes'] as List).isEmpty) {
-      throw Exception('OSRM returned no routes');
-    }
-
-    final geometry = body['routes'][0]['geometry'] as String?;
-    if (geometry == null) throw Exception('OSRM response missing geometry');
-
-    // Decode polyline (precision 5) into List<LatLng>
-    final decoded = _decodePolyline(geometry, precision: 5);
-    return decoded;
   }
 
   /// Phase 2: Project each passenger onto the dense baseline route.
@@ -191,7 +215,6 @@ class ArterialRoutingService {
 
         // Cross-track angle (radians)
         final double deltaXt = math.asin(math.sin(delta13) * math.sin(theta13 - theta12));
-        final double crossTrackMeters = (deltaXt.abs()) * R;
 
         // Protect against numerical issues when cos(deltaXt) ~= 0
         final double cosDeltaXt = math.cos(deltaXt);
@@ -335,7 +358,9 @@ class ArterialRoutingService {
 
       // Find segment where meanAlong falls
       int segIndex = 0;
-      while (segIndex < prefix.length - 1 && meanAlong > prefix[segIndex + 1]) segIndex++;
+      while (segIndex < prefix.length - 1 && meanAlong > prefix[segIndex + 1]) {
+        segIndex++;
+      }
 
       final double segStartAlong = prefix[segIndex];
       final double distIntoSeg = (meanAlong - segStartAlong).clamp(0.0, segLen[segIndex]);
@@ -405,40 +430,4 @@ class ArterialRoutingService {
 
   double _deg2rad(double deg) => deg * (math.pi / 180.0);
   double _rad2deg(double rad) => rad * (180.0 / math.pi);
-
-  /// Decode encoded polyline string (Google/OSRM polyline encoding) to list of LatLng.
-  /// Uses precision parameter (5 for typical OSRM `polyline` encoding).
-  List<LatLng> _decodePolyline(String encoded, {int precision = 5}) {
-    final List<LatLng> coordinates = [];
-    int index = 0;
-    int lat = 0;
-    int lng = 0;
-
-    final int factor = math.pow(10, precision) as int;
-
-    while (index < encoded.length) {
-      int result = 1;
-      int shift = 0;
-      int b;
-      do {
-        b = encoded.codeUnitAt(index++) - 63 - 1;
-        result += b << shift;
-        shift += 5;
-      } while (b >= 0x1f);
-      lat += (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-
-      result = 1;
-      shift = 0;
-      do {
-        b = encoded.codeUnitAt(index++) - 63 - 1;
-        result += b << shift;
-        shift += 5;
-      } while (b >= 0x1f);
-      lng += (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-
-      coordinates.add(LatLng(lat / factor, lng / factor));
-    }
-
-    return coordinates;
-  }
 }
