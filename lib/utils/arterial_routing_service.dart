@@ -79,7 +79,7 @@ class ArterialRoutingService {
     if (passengers.isEmpty) return [];
 
     final points = passengers.map((p) => LatLng(p.lat, p.lng)).toList();
-    final int k = math.min(maxCenters, math.max(1, (passengers.length / 6).ceil()));
+    final int k = math.min(maxCenters, math.max(1, (passengers.length / 2).ceil()));
     if (k == 1) {
       final double avgLat = points.map((p) => p.latitude).reduce((a, b) => a + b) / points.length;
       final double avgLng = points.map((p) => p.longitude).reduce((a, b) => a + b) / points.length;
