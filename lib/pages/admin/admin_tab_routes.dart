@@ -57,6 +57,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   List<List<LatLng>> _walkingLines = [];
   List<List<LatLng>> _routeSegments = [];
 
+  // Route stats for the overlay panel.
+  String _totalDistance = '0.0 km';
+  String _estimatedTime = '0 dk';
+
   // Notifiers that drive the glass panel inside SharedMap with zero FlutterMap rebuilds.
   // _maxPullNotifier is read by the Slider; writing to it never touches setState.
   // _statsNotifier holds the computed distance/ETA string shown in the stats row.
@@ -70,7 +74,9 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   // Uses latlong2's Distance (Haversine) — already a dependency, always correct.
   void _updateStats(List<List<LatLng>> segments) {
     if (segments.isEmpty) {
-      _statsNotifier.value = '0.0 km • 0 dk';
+      _totalDistance = '0.0 km';
+      _estimatedTime = '0 dk';
+      _statsNotifier.value = '$_totalDistance • $_estimatedTime';
       return;
     }
 
@@ -79,14 +85,14 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
 
     for (final seg in segments) {
       for (int i = 0; i < seg.length - 1; i++) {
-        totalMeters += distCalc(seg[i], seg[i + 1]);
+        totalMeters += distCalc.as(LengthUnit.Meter, seg[i], seg[i + 1]);
       }
     }
 
-    final double km = totalMeters / 1000.0;
-    // 30 km/h → 2 min per km
-    final int minutes = (km * 2.0).round();
-    _statsNotifier.value = '${km.toStringAsFixed(1)} km • $minutes dk';
+    final int totalMinutes = (totalMeters / 8.33 / 60).round();
+    _totalDistance = '${(totalMeters / 1000.0).toStringAsFixed(2)} km';
+    _estimatedTime = '$totalMinutes dk';
+    _statsNotifier.value = '$_totalDistance • $_estimatedTime';
   }
 
 

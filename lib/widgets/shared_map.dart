@@ -616,85 +616,116 @@ class SharedMapState extends State<SharedMap> {
                       child: ValueListenableBuilder<String>(
                         valueListenable: widget.statsNotifier!,
                         builder: (context, statsText, _) {
+                          final parts = statsText.split('•');
+                          final distanceText = parts.isNotEmpty ? parts[0].trim() : '0.0 km';
+                          final etaText = parts.length > 1 ? parts[1].trim() : '0 dk';
                           return ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(18),
                             child: BackdropFilter(
-                              filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
+                              filter: ImageFilter.blur(sigmaX: 5.0, sigmaY: 5.0),
                               child: Container(
-                                width: 320,
+                                width: 280,
                                 padding: const EdgeInsets.all(16),
-                                // BoxDecoration (not color:) so border renders on the
-                                // transparent surface; no Card/Material ancestor here.
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.65),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: Colors.white.withOpacity(0.35),
-                                    width: 1.2,
-                                  ),
+                                  color: Colors.white.withOpacity(0.70),
+                                  borderRadius: BorderRadius.circular(18),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withOpacity(0.12),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 8),
+                                    ),
+                                  ],
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    // ---- Stats row ----
+                                    const Text(
+                                      'Route Overview',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
                                     Row(
                                       children: [
-                                        const Icon(Icons.route,
-                                            size: 16, color: Colors.blueGrey),
-                                        const SizedBox(width: 6),
+                                        const Icon(Icons.map, size: 18, color: Colors.blueGrey),
+                                        const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
-                                            statsText,
+                                            distanceText,
                                             style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
                                             ),
                                           ),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 4),
-                                    const Divider(height: 12, thickness: 0.5),
-
-                                    // ---- Slider row — uses its OWN ValueListenableBuilder
-                                    //      so only the slider thumb rerenders. ----
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.schedule, size: 18, color: Colors.blueGrey),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            etaText,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Divider(height: 1.5, thickness: 0.5),
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'Arterial Gravity Threshold',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.blueGrey,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
                                     ValueListenableBuilder<double>(
                                       valueListenable: widget.pullNotifier!,
                                       builder: (context, pull, _) {
-                                        return Row(
+                                        return Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            const Text(
-                                              'Çekim:',
-                                              style: TextStyle(fontSize: 11),
+                                            Slider(
+                                              value: pull,
+                                              min: 0,
+                                              max: 500,
+                                              divisions: 50,
+                                              label: '${pull.round()} m',
+                                              onChanged: (v) {
+                                                widget.pullNotifier!.value = v;
+                                              },
+                                              activeColor: Colors.blueAccent,
+                                              inactiveColor: Colors.blueGrey.withOpacity(0.25),
                                             ),
-                                            Expanded(
-                                              child: Slider(
-                                                value: pull,
-                                                min: 0,
-                                                max: 500,
-                                                divisions: 50,
-                                                label: pull.round().toString(),
-                                                onChanged: (v) {
-                                                  // Writing to the notifier triggers ONLY the
-                                                  // ValueListenableBuilder above — FlutterMap
-                                                  // and its parent are completely unaffected.
-                                                  widget.pullNotifier!.value = v;
-                                                },
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: Text(
+                                                '${pull.round()} m',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: Colors.black87,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
                                               ),
-                                            ),
-                                            Text(
-                                              '${pull.round()}m',
-                                              style: const TextStyle(fontSize: 11),
                                             ),
                                           ],
                                         );
                                       },
                                     ),
-
                                     const SizedBox(height: 12),
-
-                                    // ---- Action buttons ----
                                     Row(
                                       children: [
                                         Expanded(
@@ -708,20 +739,18 @@ class SharedMapState extends State<SharedMap> {
                                                     width: 16,
                                                     height: 16,
                                                     child: CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                        color: Colors.white),
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
                                                   )
-                                                : const Icon(Icons.route, size: 16),
+                                                : const Icon(Icons.alt_route, size: 16),
                                             label: const Text('Hesapla',
                                                 style: TextStyle(fontSize: 13)),
                                             style: ElevatedButton.styleFrom(
-                                              backgroundColor:
-                                                  const Color(0xFFE65100),
+                                              backgroundColor: const Color(0xFF1565C0),
                                               foregroundColor: Colors.white,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 4,
-                                                      vertical: 10),
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 0, vertical: 10),
                                               elevation: 0,
                                             ),
                                           ),
@@ -729,24 +758,19 @@ class SharedMapState extends State<SharedMap> {
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: ElevatedButton.icon(
-                                            onPressed: () =>
-                                                widget.onSaveRoute?.call(),
+                                            onPressed: () => widget.onSaveRoute?.call(),
                                             icon: const Icon(Icons.save, size: 16),
                                             label: Text(
                                               widget.editingRouteIdGetter?.call() == null
                                                   ? 'Kaydet'
                                                   : 'Güncelle',
-                                              style:
-                                                  const TextStyle(fontSize: 13),
+                                              style: const TextStyle(fontSize: 13),
                                             ),
                                             style: ElevatedButton.styleFrom(
-                                              backgroundColor:
-                                                  const Color(0xFF2E7D32),
+                                              backgroundColor: const Color(0xFF2E7D32),
                                               foregroundColor: Colors.white,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 4,
-                                                      vertical: 10),
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 0, vertical: 10),
                                               elevation: 0,
                                             ),
                                           ),
