@@ -36,6 +36,16 @@ class _AdminPageState extends State<AdminPage>
   bool _autoCalculateRoute = true;
   Function(int, LatLng)? _onMarkerTap;
   LatLng? _selectedMarker;
+  Widget? _mapOverlay; // kept for non-routes tabs
+
+  // Notifiers owned by admin_tab_routes, stored here so SharedMap can subscribe once.
+  ValueNotifier<double>? _pullNotifier;
+  ValueNotifier<String>? _statsNotifier;
+  Future<void> Function()? _calculateRouting;
+  Future<void> Function()? _saveRoute;
+  bool Function()? _isCalculating;
+  bool Function()? _hasPoints;
+  String? Function()? _editingRouteId;
 
   @override
   void initState() {
@@ -43,6 +53,30 @@ class _AdminPageState extends State<AdminPage>
     _tabController = TabController(length: 3, vsync: this);
     
     // Wire up the controller methods
+    _mapParamsController.setPullNotifier = (n) {
+      if (mounted) setState(() => _pullNotifier = n);
+    };
+    _mapParamsController.setStatsNotifier = (n) {
+      if (mounted) setState(() => _statsNotifier = n);
+    };
+    _mapParamsController.setCalculateRouting = (fn) {
+      if (mounted) setState(() => _calculateRouting = fn);
+    };
+    _mapParamsController.setSaveRoute = (fn) {
+      if (mounted) setState(() => _saveRoute = fn);
+    };
+    _mapParamsController.setIsCalculating = (g) {
+      if (mounted) setState(() => _isCalculating = g);
+    };
+    _mapParamsController.setHasPoints = (g) {
+      if (mounted) setState(() => _hasPoints = g);
+    };
+    _mapParamsController.setEditingRouteId = (g) {
+      if (mounted) setState(() => _editingRouteId = g);
+    };
+    _mapParamsController.setMapOverlay = (overlay) {
+      if (mounted) setState(() => _mapOverlay = overlay);
+    };
     _mapParamsController.setMarkers = (markers) {
       if (mounted) setState(() => _markers = markers);
     };
@@ -133,6 +167,14 @@ class _AdminPageState extends State<AdminPage>
               meetingPoints: _meetingPointMarkers,
               walkingLines: _walkingLines,
               pointLabels: _pointLabels,
+              mapOverlay: _mapOverlay,
+              pullNotifier: _pullNotifier,
+              statsNotifier: _statsNotifier,
+              onCalculateRouting: _calculateRouting,
+              onSaveRoute: _saveRoute,
+              isCalculatingGetter: _isCalculating,
+              hasPointsGetter: _hasPoints,
+              editingRouteIdGetter: _editingRouteId,
 
               autoCenter: false, // Don't auto-move on update. Let controller do explicit fits.
               onTap: _onMapTap,

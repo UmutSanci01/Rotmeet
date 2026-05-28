@@ -50,8 +50,9 @@ class MeetingPoint {
   final LatLng location;
   final List<String> passengerIds;
   final double alongMeters; // distance from route start to this meeting point
+  final int routePointIndex;
 
-  MeetingPoint({required this.location, required this.passengerIds, required this.alongMeters});
+  MeetingPoint({required this.location, required this.passengerIds, required this.alongMeters, this.routePointIndex = 0});
 }
 
 // Internal helper used during clustering
@@ -81,7 +82,7 @@ class ArterialRoutingService {
     LatLng start,
     LatLng dest, {
     int maxCenters = 4,
-    double maxPullMeters = 200.0,
+    double maxPullMeters = 100.0,
   }) {
     if (passengers.isEmpty) return [];
 
@@ -435,8 +436,8 @@ class ArterialRoutingService {
       if (current.items.isEmpty) {
         current.items.add(it);
       } else {
-        final lastAlong = current.items.last.along;
-        if ((it.along - lastAlong) <= maxStopDistanceMeters) {
+        final firstAlong = current.items.first.along;
+        if ((it.along - firstAlong) <= 30.0) {
           current.items.add(it);
         } else {
           clusters.add(current);
@@ -472,6 +473,7 @@ class ArterialRoutingService {
         location: snapped,
         passengerIds: c.items.map((e) => e.proj.passengerId).toList(),
         alongMeters: meanAlong,
+        routePointIndex: segIndex,
       ));
     }
 
@@ -486,23 +488,10 @@ class ArterialRoutingService {
     if (baselineRoute.isEmpty) return [];
     if (stops.isEmpty) return [baselineRoute];
 
-    // Find closest coordinate index in baselineRoute for each stop
-    final indices = <int>[];
-    for (final stop in stops) {
-      int closestIdx = 0;
-      double closestDist = double.infinity;
-      for (int i = 0; i < baselineRoute.length; i++) {
-        final d = _haversineDistanceMeters(baselineRoute[i], stop.location);
-        if (d < closestDist) {
-          closestDist = d;
-          closestIdx = i;
-        }
-      }
-      indices.add(closestIdx);
-    }
-
-    // Sort indices and deduplicate
+    // Get exact projection indices for each stop
+    final indices = stops.map((s) => s.routePointIndex).toList();
     indices.sort();
+
     final uniqueIndices = <int>[0];
     for (final idx in indices) {
       if (idx != uniqueIndices.last && idx > 0 && idx < baselineRoute.length) {
@@ -513,7 +502,6 @@ class ArterialRoutingService {
       uniqueIndices.add(baselineRoute.length - 1);
     }
 
-    // Split route into segments
     final segments = <List<LatLng>>[];
     for (int i = 0; i < uniqueIndices.length - 1; i++) {
       final start = uniqueIndices[i];

@@ -57,23 +57,83 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   List<List<LatLng>> _walkingLines = [];
   List<List<LatLng>> _routeSegments = [];
 
+  // Notifiers that drive the glass panel inside SharedMap with zero FlutterMap rebuilds.
+  // _maxPullNotifier is read by the Slider; writing to it never touches setState.
+  // _statsNotifier holds the computed distance/ETA string shown in the stats row.
+  final ValueNotifier<double> _maxPullNotifier = ValueNotifier<double>(100.0);
+  final ValueNotifier<String> _statsNotifier = ValueNotifier<String>('0.0 km • 0 dk');
+
+  // Convenience getter so routing code can read the current pull value.
+  double get _maxPullMeters => _maxPullNotifier.value;
+
+  // Recalculate and publish stats whenever route segments change.
+  // Uses latlong2's Distance (Haversine) — already a dependency, always correct.
+  void _updateStats(List<List<LatLng>> segments) {
+    if (segments.isEmpty) {
+      _statsNotifier.value = '0.0 km • 0 dk';
+      return;
+    }
+
+    const distCalc = Distance(); // latlong2 Haversine calculator
+    double totalMeters = 0.0;
+
+    for (final seg in segments) {
+      for (int i = 0; i < seg.length - 1; i++) {
+        totalMeters += distCalc(seg[i], seg[i + 1]);
+      }
+    }
+
+    final double km = totalMeters / 1000.0;
+    // 30 km/h → 2 min per km
+    final int minutes = (km * 2.0).round();
+    _statsNotifier.value = '${km.toStringAsFixed(1)} km • $minutes dk';
+  }
+
+
   @override
   void initState() {
     super.initState();
     _fetchData();
-    
     widget.tabController.addListener(_handleTabSelection);
-    if (widget.tabController.index == widget.tabIndex) {
-       WidgetsBinding.instance.addPostFrameCallback((_) => _pushMapState());
-    }
+
+    // ALL controller-setter calls that trigger setState in the parent AdminPage
+    // must be deferred. AdminPage is still building its TabBarView when initState
+    // runs, so calling them synchronously causes "setState during build".
+    // One addPostFrameCallback covers every call so they execute in a single safe
+    // frame — after the current build pass has fully completed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      // Wire ValueNotifiers once. SharedMap subscribes to them; the panel
+      // rebuilds itself internally with no further setState chain.
+      widget.mapController.setPullNotifier?.call(_maxPullNotifier);
+      widget.mapController.setStatsNotifier?.call(_statsNotifier);
+
+      // Wire action callbacks the glass panel buttons use.
+      widget.mapController.setCalculateRouting?.call(_calculateRouting);
+      widget.mapController.setSaveRoute?.call(_saveRoute);
+
+      // Wire state-getter lambdas so the panel can read live state.
+      widget.mapController.setIsCalculating?.call(() => _calculating);
+      widget.mapController.setHasPoints?.call(() => _currentPoints.length > 1);
+      widget.mapController.setEditingRouteId?.call(() => _editingRouteId);
+
+      // Push full map state if this tab is already active at startup.
+      if (widget.tabController.index == widget.tabIndex) {
+        _pushMapState();
+      }
+    });
   }
-  
+
   @override
   void dispose() {
     widget.tabController.removeListener(_handleTabSelection);
     _routeNameController.dispose();
+    _maxPullNotifier.dispose();
+    _statsNotifier.dispose();
     super.dispose();
   }
+
 
   void _handleTabSelection() {
     if (widget.tabController.index == widget.tabIndex) {
@@ -84,25 +144,25 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   void _pushMapState() {
      if (!mounted) return;
      final points = _currentPoints;
-     // 1. Update markers (stops)
      widget.mapController.setMarkers?.call(points);
-     
-     // 2. Update Polyline segments (multi-colored)
-     // If we are editing and have a stored route, show it. 
-     // Otherwise show the calculated segments.
-     widget.mapController.setRouteSegments?.call(_editingRoutePolyline.isNotEmpty ? [_editingRoutePolyline] : _routeSegments);
-     
-     // 3. Clear tap handler (Routes tab doesn't use map tap currently)
+     widget.mapController.setRouteSegments?.call(
+         _editingRoutePolyline.isNotEmpty ? [_editingRoutePolyline] : _routeSegments);
      widget.mapController.setOnTap?.call((_) {});
      widget.mapController.setSelectedMarker?.call(null);
-     widget.mapController.setAutoCalculateRoute?.call(_editingRouteId == null); // Routes needs calculation
-     widget.mapController.setPointLabels?.call([]); // Pass empty list to allow dynamic labels or no labels
-     widget.mapController.setOnMarkerTap?.call((i,p){});
-     widget.mapController.setMeetingPoints?.call(_meetingPoints.map((m) => m.location).toList());
+     widget.mapController.setAutoCalculateRoute?.call(_editingRouteId == null);
+     widget.mapController.setPointLabels?.call([]);
+     widget.mapController.setOnMarkerTap?.call((i, p) {});
+     widget.mapController.setMeetingPoints?.call(
+         _meetingPoints.map((m) => m.location).toList());
      widget.mapController.setWalkingLines?.call(_walkingLines);
+     // Refresh button-state notifiers so the panel redraws button enabled-state.
+     widget.mapController.setIsCalculating?.call(() => _calculating);
+     widget.mapController.setHasPoints?.call(() => _currentPoints.length > 1);
+     widget.mapController.setEditingRouteId?.call(() => _editingRouteId);
 
     if (_meetingPoints.isNotEmpty) {
-      widget.mapController.fitBounds?.call(_meetingPoints.map((m) => m.location).toList());
+      widget.mapController.fitBounds?.call(
+          _meetingPoints.map((m) => m.location).toList());
     } else if (points.isNotEmpty) {
       widget.mapController.fitBounds?.call(points);
     }
@@ -147,6 +207,7 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         passengers,
         startLocation,
         destination,
+        maxPullMeters: _maxPullMeters,
       );
       if (macroCenters.isNotEmpty) {
         final deltaLat = destination.latitude - startLocation.latitude;
@@ -193,12 +254,18 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
         _calculating = false;
       });
 
-      widget.mapController.setMeetingPoints?.call(meetingPoints.map((m) => m.location).toList());
+      // Update stats notifier — the panel rebuilds itself via ValueListenableBuilder,
+      // FlutterMap is NOT touched.
+      _updateStats(routeSegments);
+
+      widget.mapController.setMeetingPoints?.call(
+          meetingPoints.map((m) => m.location).toList());
       widget.mapController.setWalkingLines?.call(walkingLines);
       widget.mapController.setRouteSegments?.call(routeSegments);
 
       if (meetingPoints.isNotEmpty) {
-        widget.mapController.fitBounds?.call(meetingPoints.map((m) => m.location).toList());
+        widget.mapController.fitBounds?.call(
+            meetingPoints.map((m) => m.location).toList());
       }
 
     } catch (e) {
@@ -375,8 +442,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       _editingRouteId = null;
       _editingRouteId = null;
       _editingRoutePolyline = [];
+      _routeSegments = [];
       _isCollection = false;
     });
+    _updateStats([]);
     _pushMapState();
   }
 
@@ -409,7 +478,13 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
           }
         }
       }
+      
+      _routeSegments = _editingRoutePolyline.isNotEmpty
+          ? [_editingRoutePolyline]
+          : [];
     });
+    // Update stats for the saved route immediately.
+    _updateStats(_routeSegments);
     _pushMapState();
   }
 
@@ -585,13 +660,14 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
     }
   }
 
+  // _buildMapOverlay() removed — the panel is now owned by SharedMap and driven
+  // purely by ValueNotifier<double> / ValueNotifier<String> to avoid FlutterMap rebuilds.
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-
-    final points = _currentPoints;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -710,40 +786,6 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
             ),
           ),
           const SizedBox(height: 16),
-
-          // Calculate & Save Buttons
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: (points.length > 1 && !_calculating) ? _calculateRouting : null,
-                  icon: _calculating ? const SizedBox.shrink() : const Icon(Icons.route),
-                  label: _calculating 
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text("Hesapla"),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange, 
-                    foregroundColor: Colors.white
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: _saveRoute,
-                  icon: const Icon(Icons.save),
-                  label: Text(_editingRouteId == null ? "Kaydet" : "Güncelle"),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green, 
-                    foregroundColor: Colors.white),
-                ),
-              ),
-            ],
-          ),
 
           const Divider(height: 32, thickness: 1),
           

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:convert';
+import 'dart:ui';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart'; // for listEquals
 import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
@@ -26,6 +27,7 @@ class SharedMap extends StatefulWidget {
   final void Function(LatLng point)? onTap;
   final LatLng? selectedMarker;
   final bool showControls;
+  final Widget? mapOverlay;
 
   const SharedMap({
     super.key,
@@ -40,6 +42,14 @@ class SharedMap extends StatefulWidget {
     this.onTap,
     this.selectedMarker,
     this.showControls = true,
+    this.mapOverlay,
+    this.pullNotifier,
+    this.statsNotifier,
+    this.onCalculateRouting,
+    this.onSaveRoute,
+    this.isCalculatingGetter,
+    this.hasPointsGetter,
+    this.editingRouteIdGetter,
     this.hideMapTiles = false,
     this.pointLabels,
     this.meetingPoints,
@@ -65,6 +75,16 @@ class SharedMap extends StatefulWidget {
   final List<List<LatLng>>? routeSegments;
   /// Walking corridors from passenger origin to the arterial meeting point.
   final List<List<LatLng>>? walkingLines;
+  // --- Notifier-based glass panel (routes tab only) ---
+  /// When provided, SharedMap renders the floating Glassmorphism Info Panel
+  /// using ValueListenableBuilder. The panel rebuilds itself; FlutterMap is untouched.
+  final ValueNotifier<double>? pullNotifier;
+  final ValueNotifier<String>? statsNotifier;
+  final Future<void> Function()? onCalculateRouting;
+  final Future<void> Function()? onSaveRoute;
+  final bool Function()? isCalculatingGetter;
+  final bool Function()? hasPointsGetter;
+  final String? Function()? editingRouteIdGetter;
   /// Custom builder for markers. If provided, overrides default marker rendering.
   /// Returns the widget to be displayed inside the Marker.
   final Widget Function(BuildContext context, int index, LatLng point)? markerBuilder;
@@ -579,6 +599,169 @@ class SharedMapState extends State<SharedMap> {
                         ),
                     ],
                   ),
+                  // Static overlay for non-routes tabs (e.g. plain widget passed in).
+                  if (widget.mapOverlay != null && widget.pullNotifier == null)
+                    Positioned(
+                      top: 16.0,
+                      left: 16.0,
+                      child: widget.mapOverlay!,
+                    ),
+
+                  // Glassmorphism Info Panel — built locally with ValueListenableBuilder
+                  // so dragging the slider NEVER triggers a FlutterMap rebuild.
+                  if (widget.pullNotifier != null && widget.statsNotifier != null)
+                    Positioned(
+                      top: 16.0,
+                      left: 16.0,
+                      child: ValueListenableBuilder<String>(
+                        valueListenable: widget.statsNotifier!,
+                        builder: (context, statsText, _) {
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(16),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
+                              child: Container(
+                                width: 320,
+                                padding: const EdgeInsets.all(16),
+                                // BoxDecoration (not color:) so border renders on the
+                                // transparent surface; no Card/Material ancestor here.
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.65),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: Colors.white.withOpacity(0.35),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    // ---- Stats row ----
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.route,
+                                            size: 16, color: Colors.blueGrey),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            statsText,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Divider(height: 12, thickness: 0.5),
+
+                                    // ---- Slider row — uses its OWN ValueListenableBuilder
+                                    //      so only the slider thumb rerenders. ----
+                                    ValueListenableBuilder<double>(
+                                      valueListenable: widget.pullNotifier!,
+                                      builder: (context, pull, _) {
+                                        return Row(
+                                          children: [
+                                            const Text(
+                                              'Çekim:',
+                                              style: TextStyle(fontSize: 11),
+                                            ),
+                                            Expanded(
+                                              child: Slider(
+                                                value: pull,
+                                                min: 0,
+                                                max: 500,
+                                                divisions: 50,
+                                                label: pull.round().toString(),
+                                                onChanged: (v) {
+                                                  // Writing to the notifier triggers ONLY the
+                                                  // ValueListenableBuilder above — FlutterMap
+                                                  // and its parent are completely unaffected.
+                                                  widget.pullNotifier!.value = v;
+                                                },
+                                              ),
+                                            ),
+                                            Text(
+                                              '${pull.round()}m',
+                                              style: const TextStyle(fontSize: 11),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+
+                                    const SizedBox(height: 12),
+
+                                    // ---- Action buttons ----
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: (widget.hasPointsGetter?.call() == true &&
+                                                    widget.isCalculatingGetter?.call() == false)
+                                                ? () => widget.onCalculateRouting?.call()
+                                                : null,
+                                            icon: widget.isCalculatingGetter?.call() == true
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                        color: Colors.white),
+                                                  )
+                                                : const Icon(Icons.route, size: 16),
+                                            label: const Text('Hesapla',
+                                                style: TextStyle(fontSize: 13)),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  const Color(0xFFE65100),
+                                              foregroundColor: Colors.white,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                      vertical: 10),
+                                              elevation: 0,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: () =>
+                                                widget.onSaveRoute?.call(),
+                                            icon: const Icon(Icons.save, size: 16),
+                                            label: Text(
+                                              widget.editingRouteIdGetter?.call() == null
+                                                  ? 'Kaydet'
+                                                  : 'Güncelle',
+                                              style:
+                                                  const TextStyle(fontSize: 13),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  const Color(0xFF2E7D32),
+                                              foregroundColor: Colors.white,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                      vertical: 10),
+                                              elevation: 0,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+
                   Positioned(
                     top: 10,
                     right: 10,
