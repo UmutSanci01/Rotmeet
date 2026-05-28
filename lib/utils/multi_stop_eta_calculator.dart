@@ -1,3 +1,5 @@
+// ignore_for_file: unused_field
+
 import 'package:latlong2/latlong.dart';
 import 'dart:math' as math;
 

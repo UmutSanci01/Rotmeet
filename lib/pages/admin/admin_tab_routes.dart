@@ -1,9 +1,12 @@
+// ignore_for_file: use_build_context_synchronously
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'admin_map_controller.dart';
+import '../../utils/arterial_routing_service.dart';
 
 class AdminTabRoutes extends StatefulWidget {
   final AdminMapController mapController;
@@ -36,34 +39,107 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   List<LatLng> _editingRoutePolyline = []; // To restore polyline on map when editing
 
   // Data caches (id -> name/location)
-  Map<String, String> _driverNames = {};
-  Map<String, LatLng> _driverLocations = {};
+  final Map<String, String> _driverNames = {};
+  final Map<String, LatLng> _driverLocations = {};
 
-  Map<String, String> _userNames = {};
-  Map<String, LatLng> _userLocations = {};
+  final Map<String, String> _userNames = {};
+  final Map<String, LatLng> _userLocations = {};
 
-  Map<String, String> _stationNames = {};
-  Map<String, LatLng> _stationLocations = {};
+  final Map<String, String> _stationNames = {};
+  final Map<String, LatLng> _stationLocations = {};
 
   bool _loading = true;
+  bool _calculating = false;
+
+  // Routing results
+  final ArterialRoutingService _arterialRoutingService = ArterialRoutingService();
+  List<MeetingPoint> _meetingPoints = [];
+  List<List<LatLng>> _walkingLines = [];
+  List<List<LatLng>> _routeSegments = [];
+
+  // Route stats for the overlay panel.
+  String _totalDistance = '0.0 km';
+  String _estimatedTime = '0 dk';
+
+  // Notifiers that drive the glass panel inside SharedMap with zero FlutterMap rebuilds.
+  // _maxPullNotifier is read by the Slider; writing to it never touches setState.
+  // _statsNotifier holds the computed distance/ETA string shown in the stats row.
+  final ValueNotifier<double> _maxPullNotifier = ValueNotifier<double>(100.0);
+  final ValueNotifier<String> _statsNotifier = ValueNotifier<String>('0.0 km • 0 dk');
+
+  // Convenience getter so routing code can read the current pull value.
+  double get _maxPullMeters => _maxPullNotifier.value;
+
+  // Recalculate and publish stats whenever route segments change.
+  // Uses latlong2's Distance (Haversine) — already a dependency, always correct.
+  void _updateStats(List<List<LatLng>> segments) {
+    if (segments.isEmpty) {
+      _totalDistance = '0.0 km';
+      _estimatedTime = '0 dk';
+      _statsNotifier.value = '$_totalDistance • $_estimatedTime';
+      return;
+    }
+
+    const distCalc = Distance(); // latlong2 Haversine calculator
+    double totalMeters = 0.0;
+
+    for (final seg in segments) {
+      for (int i = 0; i < seg.length - 1; i++) {
+        totalMeters += distCalc.as(LengthUnit.Meter, seg[i], seg[i + 1]);
+      }
+    }
+
+    final int totalMinutes = (totalMeters / 8.33 / 60).round();
+    _totalDistance = '${(totalMeters / 1000.0).toStringAsFixed(2)} km';
+    _estimatedTime = '$totalMinutes dk';
+    _statsNotifier.value = '$_totalDistance • $_estimatedTime';
+  }
+
 
   @override
   void initState() {
     super.initState();
     _fetchData();
-    
     widget.tabController.addListener(_handleTabSelection);
-    if (widget.tabController.index == widget.tabIndex) {
-       WidgetsBinding.instance.addPostFrameCallback((_) => _pushMapState());
-    }
+
+    // ALL controller-setter calls that trigger setState in the parent AdminPage
+    // must be deferred. AdminPage is still building its TabBarView when initState
+    // runs, so calling them synchronously causes "setState during build".
+    // One addPostFrameCallback covers every call so they execute in a single safe
+    // frame — after the current build pass has fully completed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      // Wire ValueNotifiers once. SharedMap subscribes to them; the panel
+      // rebuilds itself internally with no further setState chain.
+      widget.mapController.setPullNotifier?.call(_maxPullNotifier);
+      widget.mapController.setStatsNotifier?.call(_statsNotifier);
+
+      // Wire action callbacks the glass panel buttons use.
+      widget.mapController.setCalculateRouting?.call(_calculateRouting);
+      widget.mapController.setSaveRoute?.call(_saveRoute);
+
+      // Wire state-getter lambdas so the panel can read live state.
+      widget.mapController.setIsCalculating?.call(() => _calculating);
+      widget.mapController.setHasPoints?.call(() => _currentPoints.length > 1);
+      widget.mapController.setEditingRouteId?.call(() => _editingRouteId);
+
+      // Push full map state if this tab is already active at startup.
+      if (widget.tabController.index == widget.tabIndex) {
+        _pushMapState();
+      }
+    });
   }
-  
+
   @override
   void dispose() {
     widget.tabController.removeListener(_handleTabSelection);
     _routeNameController.dispose();
+    _maxPullNotifier.dispose();
+    _statsNotifier.dispose();
     super.dispose();
   }
+
 
   void _handleTabSelection() {
     if (widget.tabController.index == widget.tabIndex) {
@@ -74,23 +150,135 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
   void _pushMapState() {
      if (!mounted) return;
      final points = _currentPoints;
-     // 1. Update markers (stops)
      widget.mapController.setMarkers?.call(points);
-     
-     // 2. Update Polyline
-     // If we are editing and have a stored route, show it. 
-     // Otherwise show nothing (until calculated).
-     widget.mapController.setPolyline?.call(_editingRoutePolyline);
-     
-     // 3. Clear tap handler (Routes tab doesn't use map tap currently)
+     widget.mapController.setRouteSegments?.call(
+         _editingRoutePolyline.isNotEmpty ? [_editingRoutePolyline] : _routeSegments);
      widget.mapController.setOnTap?.call((_) {});
      widget.mapController.setSelectedMarker?.call(null);
-     widget.mapController.setAutoCalculateRoute?.call(_editingRouteId == null); // Routes needs calculation
-     widget.mapController.setPointLabels?.call([]); // Pass empty list to allow dynamic labels or no labels
-     widget.mapController.setOnMarkerTap?.call((i,p){});
+     widget.mapController.setAutoCalculateRoute?.call(_editingRouteId == null);
+     widget.mapController.setPointLabels?.call([]);
+     widget.mapController.setOnMarkerTap?.call((i, p) {});
+     widget.mapController.setMeetingPoints?.call(
+         _meetingPoints.map((m) => m.location).toList());
+     widget.mapController.setWalkingLines?.call(_walkingLines);
+     // Refresh button-state notifiers so the panel redraws button enabled-state.
+     widget.mapController.setIsCalculating?.call(() => _calculating);
+     widget.mapController.setHasPoints?.call(() => _currentPoints.length > 1);
+     widget.mapController.setEditingRouteId?.call(() => _editingRouteId);
 
-    if (points.isNotEmpty) {
+    if (_meetingPoints.isNotEmpty) {
+      widget.mapController.fitBounds?.call(
+          _meetingPoints.map((m) => m.location).toList());
+    } else if (points.isNotEmpty) {
       widget.mapController.fitBounds?.call(points);
+    }
+  }
+
+  Future<void> _calculateRouting() async {
+    if (_selectedUserIds.isEmpty || _selectedStationId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Yolcular ve istasyon seçilmeli")),
+      );
+      return;
+    }
+
+    setState(() => _calculating = true);
+
+    try {
+      // Convert selected users to Passenger list
+      final passengers = <Passenger>[];
+      for (final uid in _selectedUserIds) {
+        if (_userLocations.containsKey(uid)) {
+          final loc = _userLocations[uid]!;
+          passengers.add(Passenger(
+            id: uid,
+            lat: loc.latitude,
+            lng: loc.longitude,
+          ));
+        }
+      }
+
+      final stationLoc = _stationLocations[_selectedStationId];
+      if (stationLoc == null) {
+        throw Exception("İstasyon konumu bulunamadı");
+      }
+      final destination = LatLng(stationLoc.latitude, stationLoc.longitude);
+
+      final startLocation = _driverLocations[_selectedDriverId!];
+      if (startLocation == null) {
+        throw Exception('Sürücü konumu alınamadı');
+      }
+
+      final macroCenters = _arterialRoutingService.calculateMacroCenters(
+        passengers,
+        startLocation,
+        destination,
+        maxPullMeters: _maxPullMeters,
+      );
+      if (macroCenters.isNotEmpty) {
+        final deltaLat = destination.latitude - startLocation.latitude;
+        final deltaLng = destination.longitude - startLocation.longitude;
+        macroCenters.sort((a, b) {
+          final aKey = (a.latitude - startLocation.latitude) * deltaLat +
+              (a.longitude - startLocation.longitude) * deltaLng;
+          final bKey = (b.latitude - startLocation.latitude) * deltaLat +
+              (b.longitude - startLocation.longitude) * deltaLng;
+          return aKey.compareTo(bKey);
+        });
+      }
+
+      final baselineRoute = await _arterialRoutingService.fetchBaselineRoute(startLocation, destination, macroCenters);
+      if (baselineRoute.isEmpty) {
+        setState(() => _calculating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Main artery routing failed. OSRM Demo server might be busy. Please try again in 10 seconds.'),
+          ),
+        );
+        return;
+      }
+      final projectedPoints = _arterialRoutingService.projectPassengersToRoute(passengers, baselineRoute);
+      final meetingPoints = _arterialRoutingService.clusterProjectedPoints(projectedPoints, baselineRoute);
+
+      final walkingLines = <List<LatLng>>[];
+      for (final meetingPoint in meetingPoints) {
+        for (final passengerId in meetingPoint.passengerIds) {
+          final passengerLoc = _userLocations[passengerId];
+          if (passengerLoc != null) {
+            walkingLines.add([passengerLoc, meetingPoint.location]);
+          }
+        }
+      }
+
+      // Split baseline route into colored segments for visualization
+      final routeSegments = _arterialRoutingService.splitRouteByStops(baselineRoute, meetingPoints);
+
+      setState(() {
+        _meetingPoints = meetingPoints;
+        _walkingLines = walkingLines;
+        _routeSegments = routeSegments;
+        _calculating = false;
+      });
+
+      // Update stats notifier — the panel rebuilds itself via ValueListenableBuilder,
+      // FlutterMap is NOT touched.
+      _updateStats(routeSegments);
+
+      widget.mapController.setMeetingPoints?.call(
+          meetingPoints.map((m) => m.location).toList());
+      widget.mapController.setWalkingLines?.call(walkingLines);
+      widget.mapController.setRouteSegments?.call(routeSegments);
+
+      if (meetingPoints.isNotEmpty) {
+        widget.mapController.fitBounds?.call(
+            meetingPoints.map((m) => m.location).toList());
+      }
+
+    } catch (e) {
+      setState(() => _calculating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Hesaplama hatası: $e")),
+      );
     }
   }
 
@@ -260,8 +448,10 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
       _editingRouteId = null;
       _editingRouteId = null;
       _editingRoutePolyline = [];
+      _routeSegments = [];
       _isCollection = false;
     });
+    _updateStats([]);
     _pushMapState();
   }
 
@@ -294,7 +484,13 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
           }
         }
       }
+      
+      _routeSegments = _editingRoutePolyline.isNotEmpty
+          ? [_editingRoutePolyline]
+          : [];
     });
+    // Update stats for the saved route immediately.
+    _updateStats(_routeSegments);
     _pushMapState();
   }
 
@@ -470,13 +666,14 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
     }
   }
 
+  // _buildMapOverlay() removed — the panel is now owned by SharedMap and driven
+  // purely by ValueNotifier<double> / ValueNotifier<String> to avoid FlutterMap rebuilds.
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-
-    final points = _currentPoints;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -595,36 +792,6 @@ class _AdminTabRoutesState extends State<AdminTabRoutes> {
             ),
           ),
           const SizedBox(height: 16),
-
-          // Calculate & Save Buttons
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: points.length > 1 ? () {
-                    widget.mapController.calculateRoute?.call();
-                  } : null,
-                  icon: const Icon(Icons.route),
-                  label: const Text("Hesapla"),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange, 
-                    foregroundColor: Colors.white
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: _saveRoute,
-                  icon: const Icon(Icons.save),
-                  label: Text(_editingRouteId == null ? "Kaydet" : "Güncelle"),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green, 
-                    foregroundColor: Colors.white),
-                ),
-              ),
-            ],
-          ),
 
           const Divider(height: 32, thickness: 1),
           

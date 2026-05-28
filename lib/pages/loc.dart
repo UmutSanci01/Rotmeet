@@ -1,3 +1,5 @@
+// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:geolocator/geolocator.dart';
 import 'dart:html' as html;
@@ -33,9 +35,6 @@ class LocationService {
     try {
       final geo = html.window.navigator.geolocation;
 
-      if (geo == null) {
-        return null;
-      }
 
       final pos = await geo.getCurrentPosition();
 

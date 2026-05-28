@@ -1,4 +1,4 @@
-// ignore_for_file: unused_element, unused_import, unused_local_variable
+// ignore_for_file: use_build_context_synchronously, avoid_print, deprecated_member_use, unused_field, unused_element, unused_import, unused_local_variable
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -377,11 +377,11 @@ class _UserPageState extends State<UserPage> {
           .whereType<LatLng>()
           .toList();
 
-      _cachedInitialPoints = <LatLng>[
+      _cachedInitialPoints = <LatLng>{
         if (allStops.isNotEmpty) allStops.first,
         ...userStops,
         if (allStops.length > 1) allStops.last,
-      ].toSet().toList();
+      }.toList();
 
       // Generate labels for the points
       _cachedPointLabels.clear();
@@ -549,7 +549,7 @@ class _UserPageState extends State<UserPage> {
     // querying live_locations for arrival time
 
     try {
-      final String _uid = FirebaseAuth.instance.currentUser!.uid;
+      final String uid = FirebaseAuth.instance.currentUser!.uid;
       final liveLocationSnap = await FirebaseFirestore.instance
           .collection('live_locations')
           .where('routeId', isEqualTo: _selectedRouteId)
@@ -867,7 +867,7 @@ class _UserPageState extends State<UserPage> {
     if (currentUserUid == null) return;
 
     _activeRoutesSubscription?.cancel();
-    final String _uid = FirebaseAuth.instance.currentUser!.uid;
+    final String uid = FirebaseAuth.instance.currentUser!.uid;
     _activeRoutesSubscription = FirebaseFirestore.instance
       .collection('live_locations')
       .where('user_ids', arrayContains: currentUserUid)
@@ -1016,7 +1016,7 @@ class _UserPageState extends State<UserPage> {
 
                       return ListView.separated(
                         itemCount: notifications.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        separatorBuilder: (_, _) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final n = notifications[index];
 
@@ -1124,7 +1124,7 @@ class _UserPageState extends State<UserPage> {
       return;
     }
 
-    void _updateSimpleEtaText(double dKm, double minutes) {
+    void updateSimpleEtaText(double dKm, double minutes) {
       final text =
           'Araç → Size: ${minutes.toStringAsFixed(0)} dk · ${dKm.toStringAsFixed(2)} km';
       if (_etaTextNotifier.value != text) {
@@ -1140,7 +1140,7 @@ class _UserPageState extends State<UserPage> {
       final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation);
       const averageSpeed = 60.0;
       final minutes = dKm / averageSpeed * 60.0;
-      _updateSimpleEtaText(dKm, minutes);
+      updateSimpleEtaText(dKm, minutes);
       return;
     }
 
@@ -1157,7 +1157,7 @@ class _UserPageState extends State<UserPage> {
           _currentLiveVehiclePos!,
           targetLocation,
         );
-        _updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
+        updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
         return;
       }
 
@@ -1176,11 +1176,11 @@ class _UserPageState extends State<UserPage> {
 
       final dist = fullEta['remainingDistance'] as double;
 
-      _updateSimpleEtaText(dist, etaMinutes);
+      updateSimpleEtaText(dist, etaMinutes);
     } catch (e) {
       // Fallback
       final dKm = _calculateDistance(_currentLiveVehiclePos!, targetLocation);
-      _updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
+      updateSimpleEtaText(dKm, dKm / 60.0 * 60.0);
     }
   }
 
@@ -1281,7 +1281,7 @@ class _UserPageState extends State<UserPage> {
                       builder: (context, etaState, _) {
                         return ValueListenableBuilder<String>(
                           valueListenable: _etaTextNotifier,
-                          builder: (context, etaText, __) {
+                          builder: (context, etaText, _) {
                             final phaseText = etaState == null
                                 ? 'Bekleniyor'
                                 : etaState.phase == EtaPhase.toMyStop

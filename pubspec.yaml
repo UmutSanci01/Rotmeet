@@ -17,6 +17,8 @@ dependencies:
   latlong2: ^0.9.1
   flutter_map_cancellable_tile_provider: 3.0.2
   geolocator: ^14.0.2
+  open_route_service: ^1.2.7
+  flutter_osm_plugin: ^1.4.2
 
 
 dev_dependencies:

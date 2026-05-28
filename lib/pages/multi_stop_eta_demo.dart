@@ -1,7 +1,8 @@
+// ignore_for_file: avoid_print, unused_field
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:rotmeet/utils/multi_stop_eta_calculator.dart';
 import 'dart:math' as math;
 
@@ -16,7 +17,7 @@ class MultiStopETADemo extends StatefulWidget {
   final String routeId;
   final String userId; // Yolcunun ID'si (her yolcu sadece kendisini görür)
 
-  const MultiStopETADemo({required this.routeId, required this.userId});
+  const MultiStopETADemo({super.key, required this.routeId, required this.userId});
 
   @override
   State<MultiStopETADemo> createState() => _MultiStopETADemoState();

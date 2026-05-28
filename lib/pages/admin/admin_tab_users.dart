@@ -132,6 +132,7 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
         _allStudents = map;
       });
     } catch (e) {
+      // ignore: avoid_print
       print("Öğrencileri çekerken hata: $e"); // Olası bir index hatasını konsolda görmek için
     }
   }
@@ -349,44 +350,6 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
   }
 
 
-  Future<void> _createStation() async {
-    if (_stationLocation == null) {
-      _show("İstasyon için haritadan konum seçmelisin");
-      return;
-    }
-
-    final name = _stationNameController.text.trim();
-    if (name.isEmpty) {
-      _show("İstasyon adı boş olamaz");
-      return;
-    }
-
-    try {
-      // Get current admin's UID
-      final currentAdminUid = FirebaseAuth.instance.currentUser?.uid;
-      if (currentAdminUid == null) {
-        _show("Hata: Kullanıcı oturumu bulunamadı");
-        return;
-      }
-      
-      await FirebaseFirestore.instance.collection("station_locations").add({
-        "name": name,
-        "lat": _stationLocation!.latitude,
-        "lon": _stationLocation!.longitude,
-        "createdAt": FieldValue.serverTimestamp(),
-        "owner_id": currentAdminUid, // Data ownership
-      });
-      _show("İstasyon oluşturuldu");
-      setState(() {
-        _stationLocation = null;
-        _stationNameController.clear();
-        _isCreatingStation = false;
-      });
-      _pushMapState();
-    } catch (e) {
-      _show("Hata: $e");
-    }
-  }
 
 
   @override
@@ -484,8 +447,11 @@ class _AdminTabUsersState extends State<AdminTabUsers> {
                     value: _selectedStudentIds.contains(e.key),
                     onChanged: (val) {
                       setState(() {
-                         if (val == true) _selectedStudentIds.add(e.key);
-                         else _selectedStudentIds.remove(e.key);
+                         if (val == true) {
+                           _selectedStudentIds.add(e.key);
+                         } else {
+                           _selectedStudentIds.remove(e.key);
+                         }
                       });
                     },
                   );

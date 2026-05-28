@@ -1,7 +1,10 @@
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:convert';
+import 'dart:ui';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart'; // for listEquals
 import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
@@ -9,6 +12,7 @@ import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_ti
 // import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 
 /// Ortak harita bileşeni. flutter_map + OpenStreetMap kullanıyor.
+/// Bu widget, hem düzenleme modu hem de koridor merkezli rota gösterimi için kullanılabilir.
 /// Editable: true -> harita etkileşimli (sürükleme, zoom)
 /// Editable: false -> sadece görüntüleme modu
 class SharedMap extends StatefulWidget {
@@ -23,6 +27,7 @@ class SharedMap extends StatefulWidget {
   final void Function(LatLng point)? onTap;
   final LatLng? selectedMarker;
   final bool showControls;
+  final Widget? mapOverlay;
 
   const SharedMap({
     super.key,
@@ -37,8 +42,19 @@ class SharedMap extends StatefulWidget {
     this.onTap,
     this.selectedMarker,
     this.showControls = true,
+    this.mapOverlay,
+    this.pullNotifier,
+    this.statsNotifier,
+    this.onCalculateRouting,
+    this.onSaveRoute,
+    this.isCalculatingGetter,
+    this.hasPointsGetter,
+    this.editingRouteIdGetter,
     this.hideMapTiles = false,
     this.pointLabels,
+    this.meetingPoints,
+    this.routeSegments,
+    this.walkingLines,
     this.markerBuilder,
     this.autoCenter = true,
     this.livePositionNotifier,
@@ -53,6 +69,22 @@ class SharedMap extends StatefulWidget {
 
   final bool hideMapTiles;
   final List<String>? pointLabels;
+  /// Arterial meeting points (corridor stop locations) placed directly on the main route.
+  final List<LatLng>? meetingPoints;
+  /// Route segments with alternating colors for visualization between stops.
+  final List<List<LatLng>>? routeSegments;
+  /// Walking corridors from passenger origin to the arterial meeting point.
+  final List<List<LatLng>>? walkingLines;
+  // --- Notifier-based glass panel (routes tab only) ---
+  /// When provided, SharedMap renders the floating Glassmorphism Info Panel
+  /// using ValueListenableBuilder. The panel rebuilds itself; FlutterMap is untouched.
+  final ValueNotifier<double>? pullNotifier;
+  final ValueNotifier<String>? statsNotifier;
+  final Future<void> Function()? onCalculateRouting;
+  final Future<void> Function()? onSaveRoute;
+  final bool Function()? isCalculatingGetter;
+  final bool Function()? hasPointsGetter;
+  final String? Function()? editingRouteIdGetter;
   /// Custom builder for markers. If provided, overrides default marker rendering.
   /// Returns the widget to be displayed inside the Marker.
   final Widget Function(BuildContext context, int index, LatLng point)? markerBuilder;
@@ -69,7 +101,7 @@ class SharedMap extends StatefulWidget {
 class SharedMapState extends State<SharedMap> {
   late MapController _mapController;
   List<LatLng> _points = [];
-  List<Polyline> _routePolylines = []; // Multi-colored polylines for legs
+  List<Polyline> _routePolylines = []; // Corridor-centric route polylines for road-following baseline geometry
 
   List<Color> legColors = [Colors.blue, Colors.red, Colors.green, Colors.orange, Colors.purple, Colors.teal, Colors.pink];
 
@@ -190,8 +222,9 @@ class SharedMapState extends State<SharedMap> {
       // Create radiuses parameter: 50 metres for each point to allow snapping to nearby roads
       final radiuses = List.filled(_points.length, 50).join(';');
       
-      // Use /trip endpoint for TSP (Traveling Salesman Problem) optimization
-      // source=first&destination=last locks the start and end points
+      // Use OSRM /trip as a legacy route builder for interactive edit mode.
+      // In corridor-centric flow, the arterial baseline route is supplied externally
+      // by the service layer and does not rely on this internal helper.
       final url = Uri.parse(
         'https://router.project-osrm.org/trip/v1/driving/$coords?overview=full&geometries=geojson&radiuses=$radiuses&source=first&destination=last&roundtrip=false&steps=true',
       );
@@ -319,11 +352,33 @@ class SharedMapState extends State<SharedMap> {
                         TileLayer(
                           tileProvider: CancellableNetworkTileProvider(),
                           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'com.example.rotmeet',
+                          userAgentPackageName: 'dev.rotmeet.admin.app',
                         ),
-                      // If we've fetched a road-following route, draw it. Otherwise
-                      // draw a straight polyline between the points (useful in edit mode).
-                      if (_routePolylines.isNotEmpty)
+                      // Passenger walk corridors to arterial meeting points.
+                      // Draw these as thin, distinct polylines below the corridor-centric route.
+                      if (widget.walkingLines != null && widget.walkingLines!.isNotEmpty)
+                        PolylineLayer(
+                          polylines: widget.walkingLines!
+                              .map((line) => Polyline(
+                                    points: line,
+                                    color: Colors.orange.withOpacity(0.9),
+                                    strokeWidth: 2.0,
+                                  ))
+                              .toList(),
+                        ),
+                      // If we've fetched a road-following route with segments, draw them with alternating colors.
+                      if (widget.routeSegments != null && widget.routeSegments!.isNotEmpty)
+                        PolylineLayer(
+                          polylines: [
+                            for (int i = 0; i < widget.routeSegments!.length; i++)
+                              Polyline(
+                                points: widget.routeSegments![i],
+                                color: legColors[i % legColors.length],
+                                strokeWidth: 4.0,
+                              ),
+                          ],
+                        )
+                      else if (_routePolylines.isNotEmpty)
                         PolylineLayer(
                           polylines: _routePolylines,
                         )
@@ -398,7 +453,7 @@ class SharedMapState extends State<SharedMap> {
                                                           ? 'Başlangıç'
                                                           : (i == _points.length - 1
                                                               ? 'Bitiş'
-                                                              : '${i}'))), 
+                                                              : '$i'))), 
                                               style: const TextStyle(
                                                 color: Colors.white,
                                                 fontSize: 10,
@@ -431,6 +486,31 @@ class SharedMapState extends State<SharedMap> {
                             ),
                         ],
                       ),
+
+                      // Arterial meeting points (pink) rendered above base stop markers for visibility
+                      if (widget.meetingPoints != null && widget.meetingPoints!.isNotEmpty)
+                        MarkerLayer(
+                          markers: widget.meetingPoints!
+                              .map((p) => Marker(
+                                    point: p,
+                                    width: 48,
+                                    height: 48,
+                                    child: Column(
+                                      children: [
+                                        Container(
+                                          decoration: BoxDecoration(
+                                            color: Colors.pink,
+                                            shape: BoxShape.circle,
+                                            boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                                          ),
+                                          padding: const EdgeInsets.all(6),
+                                          child: const Icon(Icons.place, color: Colors.white, size: 18),
+                                        ),
+                                      ],
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
 
                       // live vehicle markers: prefer `livePositions` (multiple),
                       // otherwise check `livePositionNotifier`, finally `livePosition`.
@@ -519,6 +599,193 @@ class SharedMapState extends State<SharedMap> {
                         ),
                     ],
                   ),
+                  // Static overlay for non-routes tabs (e.g. plain widget passed in).
+                  if (widget.mapOverlay != null && widget.pullNotifier == null)
+                    Positioned(
+                      top: 16.0,
+                      left: 16.0,
+                      child: widget.mapOverlay!,
+                    ),
+
+                  // Glassmorphism Info Panel — built locally with ValueListenableBuilder
+                  // so dragging the slider NEVER triggers a FlutterMap rebuild.
+                  if (widget.pullNotifier != null && widget.statsNotifier != null)
+                    Positioned(
+                      top: 16.0,
+                      left: 16.0,
+                      child: ValueListenableBuilder<String>(
+                        valueListenable: widget.statsNotifier!,
+                        builder: (context, statsText, _) {
+                          final parts = statsText.split('•');
+                          final distanceText = parts.isNotEmpty ? parts[0].trim() : '0.0 km';
+                          final etaText = parts.length > 1 ? parts[1].trim() : '0 dk';
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 5.0, sigmaY: 5.0),
+                              child: Container(
+                                width: 280,
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.70),
+                                  borderRadius: BorderRadius.circular(18),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withOpacity(0.12),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 8),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Route Overview',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.map, size: 18, color: Colors.blueGrey),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            distanceText,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.schedule, size: 18, color: Colors.blueGrey),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            etaText,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Divider(height: 1.5, thickness: 0.5),
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'Arterial Gravity Threshold',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.blueGrey,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    ValueListenableBuilder<double>(
+                                      valueListenable: widget.pullNotifier!,
+                                      builder: (context, pull, _) {
+                                        return Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Slider(
+                                              value: pull,
+                                              min: 0,
+                                              max: 500,
+                                              divisions: 50,
+                                              label: '${pull.round()} m',
+                                              onChanged: (v) {
+                                                widget.pullNotifier!.value = v;
+                                              },
+                                              activeColor: Colors.blueAccent,
+                                              inactiveColor: Colors.blueGrey.withOpacity(0.25),
+                                            ),
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: Text(
+                                                '${pull.round()} m',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: Colors.black87,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: (widget.hasPointsGetter?.call() == true &&
+                                                    widget.isCalculatingGetter?.call() == false)
+                                                ? () => widget.onCalculateRouting?.call()
+                                                : null,
+                                            icon: widget.isCalculatingGetter?.call() == true
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                                  )
+                                                : const Icon(Icons.alt_route, size: 16),
+                                            label: const Text('Hesapla',
+                                                style: TextStyle(fontSize: 13)),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF1565C0),
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 0, vertical: 10),
+                                              elevation: 0,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: () => widget.onSaveRoute?.call(),
+                                            icon: const Icon(Icons.save, size: 16),
+                                            label: Text(
+                                              widget.editingRouteIdGetter?.call() == null
+                                                  ? 'Kaydet'
+                                                  : 'Güncelle',
+                                              style: const TextStyle(fontSize: 13),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF2E7D32),
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 0, vertical: 10),
+                                              elevation: 0,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+
                   Positioned(
                     top: 10,
                     right: 10,
