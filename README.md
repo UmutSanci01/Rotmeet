@@ -39,6 +39,48 @@ lib/
 
 ```
 
+## Ekran Görüntüleri ve Arayüz Açıklamaları
+
+### Sürücü Sayfası
+<img width="497" height="453" alt="Sürücü Sayfası - Kopya" src="https://github.com/user-attachments/assets/618788b0-7bb9-47b0-ad7c-f8bb8fff9df5" />
+
+
+Sürücüye atanan güzergahın harita üzerindeki önizlemesi, **Rota Başlat** kontrolü ve alt kısımda seçilebilir mevcut rota listesi yer alır[cite: 7].
+
+### Yönetici Paneli — Güzergah Düzenleme
+<img width="498" height="666" alt="Yönetici Panel Güzergah Ekleme - Kopya" src="https://github.com/user-attachments/assets/d2d4ae1e-278f-4009-8e76-52c552f65e12" />
+
+
+1. **Toplama Rotası:** İşaretlendiğinde güzergahın tamamlanmasının ardından dönüş rotası oluşturma seçeneğini açar[cite: 8].
+
+### Yönetici Paneli — İstasyon İşlemleri
+<img width="498" height="540" alt="Yönetici Panel İstasyon Ekleme - Kopya" src="https://github.com/user-attachments/assets/a1d75661-3205-4617-8919-e07b79b09a7b" />
+
+
+Harita üzerinden veya koordinat girerek yeni istasyon ekleme formu ile kayıtlı istasyon listesi görüntülenir (harita üzerindeki etiket taşma uyarısı görsel notu olarak durmaktadır)[cite: 9].
+
+### Yönetici Paneli — Kullanıcı İşlemleri
+<img width="498" height="682" alt="Yönetici Panel Kullanıcı Ekleme - Kopya" src="https://github.com/user-attachments/assets/3b971bde-21da-443e-84b1-ac6cbb45a461" />
+
+
+1. **Konum Seçimi ve Hesap Oluşturma:** Haritaya dokunarak konum işaretleme ve e-posta, isim, şifre ile rol seçimiyle yeni kullanıcı hesabı açma alanıdır[cite: 10].
+
+### Canlı Konum Takibi (Sürücü ve Kullanıcı)
+<img width="1366" height="598" alt="Canlı Konum Takibi - Kopya" src="https://github.com/user-attachments/assets/e4267404-ef50-40d3-8a1e-ddad19f1174a" />
+
+1. **Sürücü Aktif Sefer Görünümü:** Sefer başlatıldığında aracın harita üzerindeki anlık konumu ve **Durdur** kontrolü görünür[cite: 11].
+2. **Kullanıcı Canlı Takip ve ETA:** Aracın durağa kalan tahmini süresi ve mesafesi üst kartta, sohbet ve varış süresi kısayolları harita üzerinde sunulur[cite: 11].
+
+### Sohbet Paneli
+<img width="1366" height="574" alt="Chat Panel - Kopya" src="https://github.com/user-attachments/assets/6b8abbbc-4124-463d-99f9-29bdae188915" />
+
+Sürücü ve yolcu arasında sefer sırasında metin mesajlaşması ile sesli/görüntülü arama kısayollarını barındıran yan yana iletişim panelidir[cite: 12].
+
+### Kullanıcı Sayfası — Atanan Rotalar
+<img width="497" height="430" alt="Kullanıcı Sayfası - Kopya" src="https://github.com/user-attachments/assets/b43fd5b4-acf0-404c-afdf-fa1e5bc3bbf3" />
+
+1. **Atanan Rota Kartı:** Kullanıcının bağlı olduğu güzergahı durak sayısıyla listeler ve seçildiğinde harita ile varış bilgilerini günceller.
+
 ---
 
 ## ⚙️ Kurulum ve Çalıştırma
